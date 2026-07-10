@@ -366,20 +366,19 @@ struct Resources {
     }
 
     /* Reduce up to 3 samples horizontally. */
-    switch (kernel_size.x) {
-      case 3:
-        num_dst_pixels = dst_image_size.x;
-        rcp = 1.0f / (2 * num_dst_pixels + 1);
-        w0 = rcp * (num_dst_pixels - dst_coord.x);
-        w1 = rcp * num_dst_pixels;
-        w2 = 1.0f - w0 - w1;
-        out_pixel = pyramid_reduce_3(w0, h0, w1, h1, w2, h2);
-        break;
-      case 2:
-        out_pixel = pyramid_reduce_2(h0, h1);
-        break;
-      case 1:
-        out_pixel = h0;
+    if (kernel_size.x >= 3) {
+      num_dst_pixels = dst_image_size.x;
+      rcp = 1.0f / (2 * num_dst_pixels + 1);
+      w0 = rcp * (num_dst_pixels - dst_coord.x);
+      w1 = rcp * num_dst_pixels;
+      w2 = 1.0f - w0 - w1;
+      out_pixel = pyramid_reduce_3(w0, h0, w1, h1, w2, h2);
+    }
+    else if (kernel_size.x == 2) {
+      out_pixel = pyramid_reduce_2(h0, h1);
+    }
+    else {
+      out_pixel = h0;
     }
 
     /* Write out sample. */

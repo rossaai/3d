@@ -359,7 +359,13 @@ bool ZstdWriteWrap::open(const char *filepath)
     return false;
   }
 
+#ifdef __EMSCRIPTEN__
+  /* Worker threads cannot progress while the thread that writes blocks on them
+   * (browser) -- compress each frame inline, in write(). */
+  pool = BLI_task_pool_create_no_threads(this);
+#else
   pool = BLI_task_pool_create_background(this, TASK_PRIORITY_HIGH);
+#endif
 
   return true;
 }
@@ -432,6 +438,9 @@ bool ZstdWriteWrap::write(const void *buf, const size_t buf_len)
 
   frames.append(std::move(task));
   BLI_task_pool_push(pool, compress_task_run, frame_p, false, nullptr);
+#ifdef __EMSCRIPTEN__
+  BLI_task_pool_work_and_wait(pool);
+#endif
 
   write_compressed_frames();
   return true;
@@ -2155,6 +2164,13 @@ static bool BLO_write_file_impl(Main *mainvar,
   }
 
   if (BLI_rename_overwrite(tempname, filepath) != 0) {
+    fprintf(stderr,
+            "BLO rename_overwrite FAILED '%s' -> '%s' errno=%d (%s)\n",
+            tempname,
+            filepath,
+            errno,
+            strerror(errno));
+    fflush(stderr);
     BKE_report(reports, RPT_ERROR, "Cannot change old file (file saved with @)");
     return false;
   }
