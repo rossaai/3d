@@ -1195,6 +1195,18 @@ bool ShadowModule::shadow_update_finished(int loop_count)
     return true;
   }
 
+#ifdef __EMSCRIPTEN__
+  /* StorageBuf::read() has no synchronous GPU readback on WebGPU/wasm: it
+   * returns the stale host mirror, so view_needed_count is garbage (this was
+   * the bimodal weak-shadow flake — garbage either crossed SHADOW_VIEW_MAX or
+   * not, deciding whether remaining tilemap LODs ever rendered). Loop the
+   * analytic worst case instead: each iteration renders up to SHADOW_VIEW_MAX
+   * of the max_updated_view_count potentially-tagged views; surplus
+   * iterations are no-ops (no tagged views left to select). loop_count is
+   * already incremented when called, so it equals iterations completed. */
+  return loop_count * SHADOW_VIEW_MAX >= max_updated_view_count;
+#endif
+
   if (loop_count == 1) {
     /* Do not read-back for only 1 loop iter. It's cheaper to just resubmit. */
     return false;
@@ -1324,6 +1336,16 @@ void ShadowModule::render(View &view, int2 extent)
   needed_views_ = 0;
   int loop_count = 0;
   do {
+#ifdef __EMSCRIPTEN__
+    if (getenv("WGPU_SHADOW_LOG")) {
+      fprintf(stderr,
+              "WGPU_SHADOW loop=%d tilemaps=%d max_views=%d\n",
+              loop_count,
+              int(tilemap_pool.tilemaps_data.size()),
+              int(tilemap_pool.tilemaps_data.size()) * SHADOW_TILEMAP_LOD);
+      fflush(stderr);
+    }
+#endif
     GPU_debug_group_begin("Shadow");
     {
       GPU_uniformbuf_clear_to_zero(shadow_multi_view_.matrices_ubo_get());
