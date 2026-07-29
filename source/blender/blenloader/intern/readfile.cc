@@ -882,9 +882,32 @@ short blo_bhead_id_flag(const FileData *fd, const BHead *bhead)
 AssetMetaData *blo_bhead_id_asset_data_address(const FileData *fd, const BHead *bhead)
 {
   BLI_assert(blo_bhead_is_id_valid_type(bhead));
-  AssetMetaData *const *asset_data = blo_bhead_data_at<AssetMetaData *>(bhead,
-                                                                        fd->id_asset_data_offset);
-  return asset_data ? *asset_data : nullptr;
+  /* The ID's `asset_data` field holds a file-space pointer whose width is the
+   * FILE's pointer size, which may differ from this build's -- e.g. a wasm32
+   * build reading a .blend authored on a 64-bit system (the bundled essentials
+   * brush assets). Read it at the file width and convert it to the datamap's key
+   * convention (uint32_from_uint64_ptr for 64->32, zero-extend for 32->64);
+   * reading it as a native pointer truncated it, and the asset data came out
+   * null -> heap corruption while indexing the asset library. */
+  const int file_pointer_size = fd->filesdna->pointer_size;
+  if (file_pointer_size == 8) {
+    const uint64_t *field = blo_bhead_data_at<uint64_t>(bhead, fd->id_asset_data_offset);
+    if (field == nullptr) {
+      return nullptr;
+    }
+    uint64_t v;
+    memcpy(&v, field, sizeof(v));
+    const uintptr_t old = (sizeof(void *) == 4) ? uintptr_t(uint32_from_uint64_ptr(v)) :
+                                                  uintptr_t(v);
+    return reinterpret_cast<AssetMetaData *>(old);
+  }
+  const uint32_t *field = blo_bhead_data_at<uint32_t>(bhead, fd->id_asset_data_offset);
+  if (field == nullptr) {
+    return nullptr;
+  }
+  uint32_t v;
+  memcpy(&v, field, sizeof(v));
+  return reinterpret_cast<AssetMetaData *>(uintptr_t(v));
 }
 
 static const IDHash *blo_bhead_id_deep_hash(const FileData *fd, const BHead *bhead)
