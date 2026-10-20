@@ -38,7 +38,7 @@
 
 #include "../engines/select/select_engine.hh"
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 #  include "BKE_editmesh.hh"
 #  include "bmesh.hh"
 #endif
@@ -71,7 +71,7 @@ bool SELECTID_Context::is_dirty(Depsgraph *depsgraph, RegionView3D *rv3d)
 /** \name Buffer of select ID's
  * \{ */
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 /* The WebGPU backend cannot read the select-id texture back synchronously (no
  * JSPI): GPU_framebuffer_read_color returns zeros and edit-mode element picking
  * would select nothing. Rasterize the ids on the CPU into `buf` instead:
@@ -298,7 +298,7 @@ uint *DRW_select_buffer_read(
         GPU_select_buffer_stride_realign(rect, &rect_clamp, buf);
       }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
       /* The GPU read above returned zeros (deferred readback) — rasterize the
        * ids on the CPU so edit-mode picking works. */
       memset(buf, 0, sizeof(uint) * buf_len);

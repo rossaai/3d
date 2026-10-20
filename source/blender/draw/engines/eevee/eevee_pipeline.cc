@@ -932,7 +932,7 @@ void DeferredLayer::end_sync(bool is_first_pass,
         /* Use depth test to reject background pixels which have not been stencil cleared. */
         /* WORKAROUND: Avoid rasterizer discard by enabling stencil write, but the shaders actually
          * use no fragment output. */
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
         /* EXPERIMENT: the WebGPU backend has no stencil support and the depth
          * test kills all but an iso-depth arc — run on every pixel for now. */
         sub.state_set(DRW_STATE_WRITE_STENCIL | DRW_STATE_STENCIL_EQUAL);

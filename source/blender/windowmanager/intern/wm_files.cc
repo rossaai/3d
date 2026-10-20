@@ -542,10 +542,13 @@ static void wm_init_userdef(Main *bmain)
    * and the only way these editors can open on a single-window platform. */
   U.filebrowser_display_type = USER_TEMP_SPACE_DISPLAY_FULLSCREEN;
   U.preferences_display_type = USER_TEMP_SPACE_DISPLAY_FULLSCREEN;
+#  ifdef WITH_WEBGPU_BACKEND
   /* Blend-save thumbnails render offscreen then READ BACK synchronously —
    * blocking the browser main thread deadlocks (the async map callback can
-   * never run). Save without previews. */
+   * never run). Save without previews. (The GL-on-wink build reads back
+   * fine: the calling worker blocks while the main thread serves it.) */
   U.file_preview_type = USER_FILE_PREVIEW_NONE;
+#  endif
   /* GPU (OpenSubdiv) subdivision evaluation does not run on the WebGPU
    * backend yet — subdivision-surface modifiers rendered the un-subdivided
    * base cage. Evaluate on the CPU (correct, slower). */

@@ -17,10 +17,16 @@
 
 #include <emscripten/emscripten.h>
 
+#ifdef WITH_OPENGL_BACKEND
+#  include "GHOST_ContextWink.hh"
+#endif
+
+#ifdef WITH_WEBGPU_BACKEND
 /* Implemented by the WebGPU GPU backend (source/blender/gpu/webgpu). Resolved
  * at the final static link of the Blender executable. */
 extern "C" void blender_webgpu_present(int width, int height);
 extern "C" void blender_webgpu_backbuffer_size(int width, int height);
+#endif
 
 class GHOST_WindowWeb : public GHOST_Window {
  private:
@@ -42,6 +48,9 @@ class GHOST_WindowWeb : public GHOST_Window {
     width_ = width;
     height_ = height;
   }
+
+  /** The canvas this window presents into. */
+  static constexpr const char *canvas_selector = "#canvas";
 
   GHOST_TSuccess swapBufferAcquire() override
   {
@@ -139,19 +148,47 @@ class GHOST_WindowWeb : public GHOST_Window {
   }
   GHOST_TSuccess swapBufferRelease() override
   {
+#ifdef WITH_OPENGL_BACKEND
+    if (getDrawingContextType() == GHOST_kDrawingContextTypeOpenGL) {
+      return GHOST_Window::swapBufferRelease();
+    }
+#endif
+#ifdef WITH_WEBGPU_BACKEND
     /* End of window frame: blit the backbuffer into the canvas surface. */
     blender_webgpu_present(int(width_), int(height_));
+#endif
     return GHOST_kSuccess;
   }
-  GHOST_Context *newDrawingContext(GHOST_TDrawingContextType /*type*/) override
+  GHOST_Context *newDrawingContext(GHOST_TDrawingContextType type) override
   {
+#ifdef WITH_OPENGL_BACKEND
+    if (type == GHOST_kDrawingContextTypeOpenGL) {
+      GHOST_Context *context = new GHOST_ContextWink(
+          want_context_params_, canvas_selector, int32_t(width_), int32_t(height_));
+      if (context->initializeDrawingContext()) {
+        return context;
+      }
+      delete context;
+    }
+#else
+    (void)type;
+#endif
     return nullptr;
   }
   GHOST_TSuccess activateDrawingContext() override
   {
+#ifdef WITH_OPENGL_BACKEND
+    if (getDrawingContextType() == GHOST_kDrawingContextTypeOpenGL) {
+      /* Track the canvas size before the window manager draws into it. */
+      static_cast<GHOST_ContextWink *>(getDrawingContext())->resize(int32_t(width_), int32_t(height_));
+      return GHOST_Window::activateDrawingContext();
+    }
+#endif
+#ifdef WITH_WEBGPU_BACKEND
     /* Ensure the GPU backend's window backbuffer matches the canvas BEFORE the
      * window manager draws into it. */
     blender_webgpu_backbuffer_size(int(width_), int(height_));
+#endif
     return GHOST_kSuccess;
   }
   GHOST_TSuccess setState(GHOST_TWindowState /*state*/) override

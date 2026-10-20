@@ -958,6 +958,11 @@ else()
   set(WITH_WEBGPU_BACKEND OFF)
 endif()
 mark_as_advanced(WITH_WEBGPU_BACKEND)
+if(WITH_WEBGPU_BACKEND)
+  # Global: the web-port workarounds outside source/blender/gpu (CPU pick
+  # fallbacks, synchronous jobs, ...) are only needed by the WebGPU backend.
+  add_compile_definitions(WITH_WEBGPU_BACKEND)
+endif()
 
 # Metal
 if(APPLE)

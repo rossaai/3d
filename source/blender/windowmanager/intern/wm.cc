@@ -39,7 +39,7 @@
 #include "BKE_screen.hh"
 #include "BKE_workspace.hh"
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 #  include <vector>
 
 #  include "BKE_image.hh"
@@ -611,7 +611,7 @@ void wm_close_and_free(bContext *C, wmWindowManager *wm)
   MEM_delete(wm->runtime);
 }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 /* webgpu_context.cc: completed asynchronous film readback (see
  * film_capture_async). GUI F12: the render job reads the film synchronously
  * and gets zeros; the real pixels arrive here a few ticks later and get
@@ -716,6 +716,9 @@ static void wm_step_apply_film_result(bContext *C)
   }
   fflush(stderr);
 }
+#endif /* __EMSCRIPTEN__ && WITH_WEBGPU_BACKEND */
+
+#ifdef __EMSCRIPTEN__
 
 /* Phase 2 of the web File ▸ Open flow: the page calls blender_web_file_open_at()
  * (in wm_files.cc) once a picked folder finishes mounting; this drains that
@@ -725,7 +728,9 @@ void wm_web_poll_pending_file_open(bContext *C);
 static void wm_main_step(void *arg)
 {
   bContext *C = static_cast<bContext *>(arg);
+#  ifdef WITH_WEBGPU_BACKEND
   wm_step_apply_film_result(C);
+#  endif
   wm_web_poll_pending_file_open(C);
   /* Get events from ghost, handle window events, add to window queues. */
   wm_window_events_process(C);

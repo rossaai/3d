@@ -6,6 +6,7 @@
  * \ingroup GHOST
  */
 
+#include <cstdio>
 #include <cstring>
 
 #include <emscripten/emscripten.h>
@@ -179,6 +180,14 @@ GHOST_IWindow *GHOST_SystemWeb::createWindow(const char *title,
   }
   const GHOST_ContextParams context_params = GHOST_CONTEXT_PARAMS_FROM_GPU_SETTINGS(gpu_settings);
   window_ = new GHOST_WindowWeb(title, canvas_w_, canvas_h_, state, context_params);
+  if (gpu_settings.context_type != GHOST_kDrawingContextTypeNone &&
+      window_->setDrawingContextType(gpu_settings.context_type) == GHOST_kFailure)
+  {
+    fprintf(stderr, "GHOST_SystemWeb: could not create a drawing context for the canvas\n");
+    delete window_;
+    window_ = nullptr;
+    return nullptr;
+  }
   /* Register with the window manager so validWindow() passes — otherwise every
    * GHOST event is dropped as "invalid window" in wm_window's event handler. */
   window_manager_->addWindow(window_);

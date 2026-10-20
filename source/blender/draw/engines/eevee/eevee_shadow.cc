@@ -1207,7 +1207,7 @@ bool ShadowModule::shadow_update_finished(int loop_count)
     return true;
   }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   /* StorageBuf::read() has no synchronous GPU readback on WebGPU/wasm: it
    * returns the stale host mirror, so view_needed_count is garbage (this was
    * the bimodal weak-shadow flake — garbage either crossed SHADOW_VIEW_MAX or

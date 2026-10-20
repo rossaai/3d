@@ -204,7 +204,7 @@ void GPU_texture_update_mipmap_chain(Texture *tex)
 
   bool use_compute_shaders = true;
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   /* The compute updater relies on multi-mip storage-image bindings + shared
    * memory reductions that are not yet reliable through the SPIR-V→WGSL path
    * (garbage mips 1+ made mipmapped image display show recycled texture

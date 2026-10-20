@@ -528,7 +528,7 @@ void WM_jobs_start(wmWindowManager *wm, wmJob *wm_job)
 
         // printf("job started: %s\n", wm_job->name);
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
         /* Run the job SYNCHRONOUSLY on the main thread: worker pthreads cannot
          * touch WebGPU (emdawnwebgpu handles are bound to the creating
          * thread), and GPU-using jobs (F12 render!) would crash on their first
@@ -765,7 +765,7 @@ void wm_jobs_handle_finished(const bContext *C)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
   for (wmJob &job : wm->runtime->jobs.items_reversed_mutable()) {
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
     /* Synchronous jobs (see WM_jobs_start) never insert a thread — a finished
      * one is `running && ready` with an empty pool. Without this the job never
      * "ends": no end callbacks, no notifiers (the render-result display never

@@ -30,7 +30,7 @@ namespace blender {
 
 using namespace blender::gpu;
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 namespace gpu {
 void wgpu_select_query_hint(int x, int y); /* webgpu_context.cc */
 }
@@ -66,7 +66,7 @@ void gpu_select_query_begin(GPUSelectBuffer *buffer,
 {
   GPU_debug_group_begin("Selection Queries");
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   {
     /* Tell the WebGPU backend which cursor position this query round is FOR:
      * occlusion results arrive asynchronously and are cached per position, so a
