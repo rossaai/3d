@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import ctypes
+try:
+    import ctypes
+except ImportError:  # No `_ctypes` (e.g. WebAssembly): the library is unavailable anyway.
+    ctypes = None
 import sys
 import os
 from .gltf2_io_gltf import ImportError

@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from ctypes import *
+try:
+    from ctypes import *
+except ImportError:  # No `_ctypes` (e.g. WebAssembly): Draco is unavailable, see `dll_exists`.
+    pass
 
 from ...io.exp.binary_data import BinaryData
 from ...io.com.library import dll_path

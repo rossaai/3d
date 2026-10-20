@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import ctypes
+try:
+    import ctypes
+except ImportError:  # No `_ctypes` (e.g. WebAssembly): the library is unavailable anyway.
+    ctypes = None
 import numpy as np
 
 from ...io.com.library import dll_path
