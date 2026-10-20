@@ -381,7 +381,7 @@ int main(int argc,
 {
   using namespace blender;
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   /* PROXY_TO_PTHREAD device bootstrap (see top of file). On first entry (demo
    * provider mode, device not yet acquired on this pthread), asynchronously
    * request an adapter+device HERE, stash it in this thread's

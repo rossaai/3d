@@ -146,7 +146,20 @@ elseif(WITH_GHOST_WEB)
     intern/GHOST_SystemWeb.hh
     intern/GHOST_WindowWeb.hh
   )
+  if(WITH_OPENGL_BACKEND)
+    list(APPEND SRC
+      intern/GHOST_ContextWink.cc
+
+      intern/GHOST_ContextWink.hh
+    )
+    list(APPEND INC_SYS
+      ${WINK_INCLUDE_DIR}
+    )
+  endif()
   add_definitions(-DWITH_GHOST_WEB)
+  if(WITH_WEBGPU_BACKEND)
+    add_definitions(-DWITH_WEBGPU_BACKEND)
+  endif()
 elseif(WITH_GHOST_SDL)
   list(APPEND SRC
     intern/GHOST_SystemSDL.cc
@@ -516,7 +529,7 @@ elseif(WIN32)
   endif()
 endif()
 
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
   if(WITH_OPENGL_BACKEND)
     list(APPEND SRC
       intern/GHOST_ContextEGL.cc

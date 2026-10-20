@@ -89,13 +89,26 @@ class GHOST_SystemWeb : public GHOST_System {
 
   GHOST_IContext *createOffscreenContext(GHOST_GPUSettings gpu_settings) override
   {
+    GHOST_ContextParams params = {};
+    params.is_stereo_visual = bool(gpu_settings.flags & GHOST_gpuStereoVisual);
+    params.is_debug = bool(gpu_settings.flags & GHOST_gpuDebugContext);
+#ifdef WITH_OPENGL_BACKEND
+    if (gpu_settings.context_type == GHOST_kDrawingContextTypeOpenGL) {
+      /* Offscreen GL context on wink (no default framebuffer), sharing objects
+       * with every other context. Any pthread may make it current. */
+      GHOST_Context *context = new GHOST_ContextWink(params, nullptr, 0, 0);
+      if (context->initializeDrawingContext()) {
+        return context;
+      }
+      delete context;
+      return nullptr;
+    }
+#endif
     /* The WebGPU backend acquires its device independently of GHOST, and there
      * is exactly one device: hand back a no-op context so secondary-context
      * creation (IMB_ensure_gpu_context via F12 render) has a non-null object
      * to activate/release instead of CRASHING on a null virtual call. The
      * resulting GPUContext shares the global WebGPU device. */
-    GHOST_ContextParams params = {};
-    params.is_stereo_visual = bool(gpu_settings.flags & GHOST_gpuStereoVisual);
     return new GHOST_ContextNone(params);
   }
   GHOST_TSuccess disposeContext(GHOST_IContext *context) override

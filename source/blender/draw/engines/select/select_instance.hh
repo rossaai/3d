@@ -10,7 +10,7 @@
 
 #include "BKE_object_types.hh"
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
 #  include "BKE_object.hh"
 #  include "BLI_math_geom_c.hh"
 #endif
@@ -97,7 +97,7 @@ struct SelectMap {
   Vector<uint> select_id_map;
   /** Track objects with OB_DRAW_IN_FRONT. */
   Vector<bool> in_front_map;
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   /** World-space AABB per internal id, for the CPU pick fallback (the WebGPU
    * backend cannot read the GPU result back synchronously — no JSPI). */
   Vector<std::pair<float3, float3>> bounds_map;
@@ -135,7 +135,7 @@ struct SelectMap {
     uint id = select_id_map.append_and_get_index(object_id | sub_object_id);
     in_front_map.append(ob_ref.object->dtx & OB_DRAW_IN_FRONT);
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
     {
       /* Record the world AABB for the CPU pick fallback (see read_result). */
       float3 bmin(-0.5f), bmax(0.5f);
@@ -193,7 +193,7 @@ struct SelectMap {
 
     select_id_map.clear();
     in_front_map.clear();
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
     bounds_map.clear();
 #endif
 #ifndef NDEBUG
@@ -293,7 +293,7 @@ struct SelectMap {
     info_buf.push_update();
   }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
   void cpu_pick_fallback()
   {
     View &view = View::default_get();
@@ -375,7 +375,7 @@ struct SelectMap {
     select_output_buf.async_flush_to_host();
     select_output_buf.read();
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(WITH_WEBGPU_BACKEND)
     /* The WebGPU backend cannot read GPU buffers back synchronously (no JSPI):
      * select_output_buf still holds its clear pattern here. Synthesize the hits
      * on the CPU from the world AABBs recorded at sync time. Approximate (bbox,
