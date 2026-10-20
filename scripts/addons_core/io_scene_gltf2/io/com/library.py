@@ -41,6 +41,8 @@ def dll_exists(lib_name, lib_display_name) -> bool:
     exists = (path is not None) and (path.exists() and path.is_file())
     if exists:
         print('INFO', '{} is available, use library at %s'.format(lib_display_name) % path.absolute())
+    elif path is None:
+        pass  # Unsupported platform, `dll_path` already warned.
     else:
         print(
             'ERROR',
