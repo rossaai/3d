@@ -18,6 +18,12 @@ if [ ! -f "$src/.wasm_linux_patched" ]; then
     -e 's/#ifdef __linux__/#if defined(__linux__) || defined(__EMSCRIPTEN__)/g'
   touch "$src/.wasm_linux_patched"
 fi
+# ustring points long std::strings at its own table by writing libc++'s fields,
+# in the layout libc++ had before LLVM 19; Emscripten's libc++ packs them
+# differently, so names of 11 or more characters read back empty. Let
+# std::string own its copy, as OIIO already does on aarch64.
+sed -E -i 's/^(#elif defined\(_LIBCPP_VERSION\) && !defined\(__aarch64__\))$/\1 \&\& !defined(__EMSCRIPTEN__)/' \
+  "$src/src/libutil/ustring.cpp"
 
 em_cmake "$src" oiio \
   -DCMAKE_CXX_STANDARD=17 \

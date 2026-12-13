@@ -113,7 +113,8 @@ fi
 
 # --- assets.tar.zst ----------------------------------------------------------
 echo ">> assets.tar.zst (zstd --ultra -21 -T0)"
-( cd "$STAGE" && tar -cf "$OUT/assets.tar" 5.3 lib )
+# COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files for extended attributes.
+( cd "$STAGE" && COPYFILE_DISABLE=1 tar -cf "$OUT/assets.tar" 5.3 lib )
 zstd -f --ultra -21 -T0 "$OUT/assets.tar" -o "$OUT/assets.tar.zst"
 rm -f "$OUT/assets.tar"
 
