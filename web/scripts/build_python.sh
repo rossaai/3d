@@ -34,13 +34,16 @@ fi
 NATIVE="$BLD/python-native"
 # Must be a COMPLETE build (incl. extension modules like binascii) — the wasm
 # cross-build runs this interpreter for its freeze/codegen steps.
-if [ ! -x "$NATIVE/python" ] || ! "$NATIVE/python" -c "import binascii, zlib" 2>/dev/null; then
+# On a case-insensitive disk (macOS) CPython names its binary python.exe, as
+# "python" would clash with the Python/ source folder.
+native_py() { if [ -f "$NATIVE/python.exe" ]; then echo "$NATIVE/python.exe"; else echo "$NATIVE/python"; fi; }
+if [ ! -f "$(native_py)" ] || ! "$(native_py)" -c "import binascii, zlib" 2>/dev/null; then
   log "building native build-python 3.13.13 (full)"
   rm -rf "$NATIVE"; mkdir -p "$NATIVE"; ( cd "$NATIVE"
     "$PYSRC/configure" -C >/dev/null
     make -j"$NPROC" >/dev/null 2>&1 )
 fi
-BUILD_PY="$NATIVE/python"
+BUILD_PY="$(native_py)"
 "$BUILD_PY" --version
 
 # 2) WASM cross-build → $SYSROOT.

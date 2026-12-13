@@ -12,9 +12,9 @@ src=$(fetch_extract \
 # needed APIs (unistd, usleep, isatty, strcasecmp_l), so treat emscripten as
 # Linux throughout. Idempotent via sentinel.
 if [ ! -f "$src/.wasm_linux_patched" ]; then
-  grep -rlZ '__linux__' "$src/src" | xargs -0 --no-run-if-empty sed -i \
+  grep -rl --null '__linux__' "$src/src" | xargs -0 --no-run-if-empty sed -i \
     -e 's/defined(__linux__)/(defined(__linux__) || defined(__EMSCRIPTEN__))/g'
-  grep -rlZ '#ifdef __linux__' "$src/src" | xargs -0 --no-run-if-empty sed -i \
+  grep -rl --null '#ifdef __linux__' "$src/src" | xargs -0 --no-run-if-empty sed -i \
     -e 's/#ifdef __linux__/#if defined(__linux__) || defined(__EMSCRIPTEN__)/g'
   touch "$src/.wasm_linux_patched"
 fi

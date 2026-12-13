@@ -570,9 +570,9 @@ if(WITH_WEBGPU_BACKEND)
   # (SPIR-V->WGSL, from the Dawn source tree). Built by scripts/build_shaderc.sh,
   # build_tint.sh, build_spirv_tools.sh.
   list(APPEND INC_SYS
-    ${CMAKE_SOURCE_DIR}/../wasm-sysroot/include
-    ${CMAKE_SOURCE_DIR}/../deps/src/dawn
-    ${CMAKE_SOURCE_DIR}/../deps/build/tint
+    ${CMAKE_SOURCE_DIR}/web/wasm-sysroot/include
+    ${CMAKE_SOURCE_DIR}/web/deps/src/dawn
+    ${CMAKE_SOURCE_DIR}/web/deps/build/tint
   )
 endif()
 
@@ -977,7 +977,7 @@ if(WITH_WEBGPU_BACKEND)
   # wasm "null function or function signature mismatch"), so wrap them in
   # --whole-archive. shaderc + abseil resolve normally in a group. See
   # full-blender-wasm-progress memory for the validated recipe.
-  set(_DEPS ${CMAKE_SOURCE_DIR}/../deps/build)
+  set(_DEPS ${CMAKE_SOURCE_DIR}/web/deps/build)
   file(GLOB _TINT_LIBS "${_DEPS}/tint/src/tint/libtint*.a")
   file(GLOB _ABSL_LIBS "${_DEPS}/tint/third_party/abseil/absl/*/libabsl*.a")
   set(_SPV_LIBS
@@ -985,7 +985,7 @@ if(WITH_WEBGPU_BACKEND)
     ${_DEPS}/spirv-tools/source/libSPIRV-Tools.a)
   target_link_libraries(bf_gpu PUBLIC
     -Wl,--whole-archive ${_TINT_LIBS} ${_SPV_LIBS} -Wl,--no-whole-archive
-    ${CMAKE_SOURCE_DIR}/../wasm-sysroot/lib/libshaderc_combined.a
+    ${CMAKE_SOURCE_DIR}/web/wasm-sysroot/lib/libshaderc_combined.a
     -Wl,--start-group ${_ABSL_LIBS} -Wl,--end-group
   )
 endif()

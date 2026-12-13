@@ -11,8 +11,7 @@
 #   * OffscreenCanvas             (-sOFFSCREENCANVAS_SUPPORT)
 
 ROOT          := $(CURDIR)
-BLENDER_URL   := https://github.com/HeyPuter/blender
-BLENDER_REF   := fe16888d9e1e5eee3070535a221dd9ae2d671a77
+BLENDER_SRC   := $(abspath $(ROOT)/..)
 # NOTE: ':=' (not '?=') so a stale exported EMSDK in the environment cannot
 # point us at the wrong tree. Command-line `make EMSDK=...` still overrides.
 EMSDK         := $(ROOT)/emsdk
@@ -39,7 +38,7 @@ SYSROOT       := $(ROOT)/wasm-sysroot
 DEPS          := $(ROOT)/deps
 BUILD_CYCLES  := $(ROOT)/build-cycles
 WEB           := $(ROOT)/web
-NPROC         := $(shell nproc)
+NPROC         ?= $(shell nproc)
 
 # --- common compile flags for every wasm object (deps + blender) -----------
 # Keep these identical across all libraries or linking will fail: pthreads,
@@ -74,17 +73,9 @@ print-env:
 # ---------------------------------------------------------------------------
 # Blender source (pinned fork ref).
 # ---------------------------------------------------------------------------
-blender: blender/.git
-blender/.git:
-	git init -q blender
-	git -C blender remote add origin $(BLENDER_URL) 2>/dev/null || true
-	GIT_LFS_SKIP_SMUDGE=1 git -C blender fetch --depth 1 origin $(BLENDER_REF)
-	# Skip LFS smudge on checkout: the fork's GitHub LFS storage does NOT host the
-	# LFS objects (forks don't inherit LFS), so smudging every pointer 404s and
-	# aborts the checkout. Check out pointers; the real objects are pulled from
-	# upstream by content hash in `blender-assets` below.
-	GIT_LFS_SKIP_SMUDGE=1 git -C blender checkout -q --detach FETCH_HEAD
-	@echo ">> blender at $$(git -C blender rev-parse --short HEAD)"
+# Blender's sources are this repository itself (web/ lives inside it).
+blender:
+	@echo ">> blender at $$(git -C $(BLENDER_SRC) rev-parse --short HEAD) ($(BLENDER_SRC))"
 
 # Git-LFS datafiles (startup.blend, fonts, icons, colormanagement, studiolights)
 # needed by the FULL Blender build. The GitHub fork's LFS storage does NOT host
@@ -97,11 +88,11 @@ blender/.git:
 # assets/ — and bundled by scripts/link_blender_release.sh, so they need no LFS.)
 BLENDER_LFS_URL := https://projects.blender.org/blender/blender.git/info/lfs
 blender-assets: blender
-	cd blender && git lfs install --local 2>/dev/null || true
-	cd blender && git config lfs.url "$(BLENDER_LFS_URL)"
-	cd blender && git config "lfs.$(BLENDER_LFS_URL).access" none
-	cd blender && GIT_TERMINAL_PROMPT=0 git lfs pull --include="release/datafiles/**"
-	@echo ">> release/datafiles LFS pulled ($$(du -sh blender/release/datafiles | cut -f1))"
+	cd $(BLENDER_SRC) && git lfs install --local 2>/dev/null || true
+	cd $(BLENDER_SRC) && git config lfs.url "$(BLENDER_LFS_URL)"
+	cd $(BLENDER_SRC) && git config "lfs.$(BLENDER_LFS_URL).access" none
+	cd $(BLENDER_SRC) && GIT_TERMINAL_PROMPT=0 git lfs pull --include="release/datafiles/**"
+	@echo ">> release/datafiles LFS pulled ($$(du -sh $(BLENDER_SRC)/release/datafiles | cut -f1))"
 
 # ---------------------------------------------------------------------------
 # Dependencies → $(SYSROOT). Built by per-dep scripts/build_<dep>.sh sharing
@@ -132,7 +123,7 @@ dep-%: toolchain
 WASM_COMPAT := -pthread -fexceptions -include $(ROOT)/cmake/wasm_compat.h
 
 configure-cycles: toolchain blender deps
-	$(EM_ENV) "$(EMCMAKE)" cmake -S blender -B $(BUILD_CYCLES) -G Ninja \
+	$(EM_ENV) "$(EMCMAKE)" cmake -S $(BLENDER_SRC) -B $(BUILD_CYCLES) -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_PREFIX_PATH="$(SYSROOT)" \
 		-DCMAKE_FIND_ROOT_PATH="$(SYSROOT)" \
@@ -156,7 +147,7 @@ cycles-web: cycles
 # ---------------------------------------------------------------------------
 configure-blender: toolchain blender blender-assets deps dep-python dep-numpy
 	bash scripts/build_shader_tool_native.sh   # native codegen tool (wasm one is buggy)
-	$(EM_ENV) "$(EMCMAKE)" cmake -S blender -B build-blender -G Ninja \
+	$(EM_ENV) "$(EMCMAKE)" cmake -S $(BLENDER_SRC) -B build-blender -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_PREFIX_PATH="$(SYSROOT)" -DCMAKE_FIND_ROOT_PATH="$(SYSROOT)" \
 		-DCMAKE_C_FLAGS="-pthread -fexceptions $(WASM_COMPAT)" \
@@ -173,7 +164,7 @@ configure-blender: toolchain blender blender-assets deps dep-python dep-numpy
 # ---------------------------------------------------------------------------
 configure-blender-gl: toolchain blender blender-assets deps dep-python dep-numpy dep-epoxy dep-wink
 	bash scripts/build_shader_tool_native.sh
-	$(EM_ENV) "$(EMCMAKE)" cmake -S blender -B build-blender-gl -G Ninja \
+	$(EM_ENV) "$(EMCMAKE)" cmake -S $(BLENDER_SRC) -B build-blender-gl -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_PREFIX_PATH="$(SYSROOT)" -DCMAKE_FIND_ROOT_PATH="$(SYSROOT)" \
 		-DCMAKE_C_FLAGS="-pthread -fexceptions $(WASM_COMPAT)" \
@@ -181,7 +172,7 @@ configure-blender-gl: toolchain blender blender-assets deps dep-python dep-numpy
 		-C $(ROOT)/cmake/blender-wasm-gl-cache.cmake
 
 blender-gl: configure-blender-gl
-	$(EM_ENV) ninja -C build-blender-gl blender || true
+	$(EM_ENV) ninja -j$(NPROC) -C build-blender-gl blender || true
 
 # demo/public/{blender.js,blender.wasm.zst,assets.tar.zst} from build-blender-gl.
 blender-release-gl: blender-gl

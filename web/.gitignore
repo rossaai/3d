@@ -51,3 +51,6 @@
 /scratchpad/
 .DS_Store
 /build-blender-gl/
+
+# host tools for macOS builds (scripts/host_tools.sh)
+/.host/

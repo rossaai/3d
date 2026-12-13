@@ -22,7 +22,8 @@ NPSRC=$(fetch_extract \
 # (build_python.sh), pointed at the wasm sysconfigdata so meson's python module
 # reports the wasm include dir / config.
 NATIVE_PY="$BLD/python-native/python"
-[ -x "$NATIVE_PY" ] || { echo "run scripts/build_python.sh first" >&2; exit 1; }
+[ -f "$NATIVE_PY.exe" ] && NATIVE_PY="$NATIVE_PY.exe"  # macOS, case-insensitive disk
+[ -f "$NATIVE_PY" ] || { echo "run scripts/build_python.sh first" >&2; exit 1; }
 VENV="$BLD/numpy-venv"
 if [ ! -x "$VENV/bin/cython" ]; then
   log "creating build venv (cython, ninja)"

@@ -13,6 +13,7 @@
 # rest of the backend; this unblocks all of that by making it browser-verifiable.
 set -euo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+BLENDER_SRC="${BLENDER_SRC:-$(cd "$ROOT/.." && pwd)}"
 export PATH="$ROOT/emsdk/upstream/emscripten:$PATH"
 BUILD="$ROOT/build-blender"
 WEB="$ROOT/web"
@@ -22,12 +23,12 @@ STAGE="$ROOT/web/blender_assets"
 # --- stage runtime assets (trim CPython stdlib: drop tests/caches) ----------
 echo ">> staging assets -> $STAGE"
 rm -rf "$STAGE"; mkdir -p "$STAGE/5.3"
-cp -r "$ROOT/blender/scripts"          "$STAGE/5.3/scripts"
-cp -r "$ROOT/blender/release/datafiles" "$STAGE/5.3/datafiles"
+cp -r "$BLENDER_SRC/scripts"          "$STAGE/5.3/scripts"
+cp -r "$BLENDER_SRC/release/datafiles" "$STAGE/5.3/datafiles"
 # Cycles' Python add-on lives with its sources, not in scripts/ (CMake installs
 # it); without it the engine is compiled in but cannot be selected.
 if grep -q "^WITH_CYCLES:BOOL=ON" "$BUILD/CMakeCache.txt" 2>/dev/null; then
-  cp -r "$ROOT/blender/intern/cycles/blender/addon" "$STAGE/5.3/scripts/addons_core/cycles"
+  cp -r "$BLENDER_SRC/intern/cycles/blender/addon" "$STAGE/5.3/scripts/addons_core/cycles"
   find "$STAGE/5.3/scripts/addons_core/cycles" -name '__pycache__' -type d -prune -exec rm -rf {} +
 fi
 cp -r "$SYSROOT/lib/python3.13" "$STAGE/python3.13"

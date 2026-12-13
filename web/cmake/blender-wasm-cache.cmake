@@ -12,10 +12,10 @@ set(WITH_STRICT_BUILD_OPTIONS OFF CACHE BOOL "")
 
 # --- our cross-compiled CPython 3.13 in the wasm sysroot -------------------
 set(PYTHON_VERSION       "3.13" CACHE STRING "")
-set(PYTHON_INCLUDE_DIR   "${CMAKE_SOURCE_DIR}/../wasm-sysroot/include/python3.13" CACHE PATH "")
-set(PYTHON_INCLUDE_DIRS  "${CMAKE_SOURCE_DIR}/../wasm-sysroot/include/python3.13" CACHE PATH "")
-set(PYTHON_LIBRARY       "${CMAKE_SOURCE_DIR}/../wasm-sysroot/lib/libpython3.13.a" CACHE FILEPATH "")
-set(PYTHON_LIBPATH       "${CMAKE_SOURCE_DIR}/../wasm-sysroot/lib" CACHE PATH "")
+set(PYTHON_INCLUDE_DIR   "${CMAKE_CURRENT_LIST_DIR}/../wasm-sysroot/include/python3.13" CACHE PATH "")
+set(PYTHON_INCLUDE_DIRS  "${CMAKE_CURRENT_LIST_DIR}/../wasm-sysroot/include/python3.13" CACHE PATH "")
+set(PYTHON_LIBRARY       "${CMAKE_CURRENT_LIST_DIR}/../wasm-sysroot/lib/libpython3.13.a" CACHE FILEPATH "")
+set(PYTHON_LIBPATH       "${CMAKE_CURRENT_LIST_DIR}/../wasm-sysroot/lib" CACHE PATH "")
 set(WITH_PYTHON_NUMPY    OFF CACHE BOOL "")
 
 # --- GPU: WebGPU backend (our gpu/webgpu/), no GL/Vulkan -------------------

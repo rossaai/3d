@@ -6,6 +6,7 @@
 # line, swap to ENVIRONMENT=node, and emit node-webgpu/blender_node.{js,wasm,data}.
 set -euo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+BLENDER_SRC="${BLENDER_SRC:-$(cd "$ROOT/.." && pwd)}"
 export PATH="$ROOT/emsdk/upstream/emscripten:$PATH"
 BUILD="$ROOT/build-blender"
 OUT="$ROOT/node-webgpu"
@@ -15,8 +16,8 @@ STAGE="$ROOT/web/blender_assets"   # reuse assets staged by link_blender_web.sh
 if [ ! -d "$STAGE/5.3" ]; then
   echo ">> staging assets -> $STAGE"
   rm -rf "$STAGE"; mkdir -p "$STAGE/5.3"
-  cp -r "$ROOT/blender/scripts"          "$STAGE/5.3/scripts"
-  cp -r "$ROOT/blender/release/datafiles" "$STAGE/5.3/datafiles"
+  cp -r "$BLENDER_SRC/scripts"          "$STAGE/5.3/scripts"
+  cp -r "$BLENDER_SRC/release/datafiles" "$STAGE/5.3/datafiles"
   cp -r "$SYSROOT/lib/python3.13" "$STAGE/python3.13"
   ( cd "$STAGE/python3.13" && rm -rf test tests idlelib lib2to3 turtledemo tkinter \
       && find . -name '__pycache__' -type d -prune -exec rm -rf {} + )

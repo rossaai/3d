@@ -11,6 +11,8 @@ EMSDK="$ROOT/emsdk"
 EM_BIN="$EMSDK/upstream/emscripten"
 export PATH="$EM_BIN:$PATH"
 
+# Blender's sources: the repository web/ lives in.
+BLENDER_SRC="${BLENDER_SRC:-$(cd "$ROOT/.." && pwd)}"
 SYSROOT="${SYSROOT:-$ROOT/wasm-sysroot}"
 DEPS="${DEPS:-$ROOT/deps}"
 DL="$DEPS/downloads"

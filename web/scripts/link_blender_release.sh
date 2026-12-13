@@ -19,6 +19,7 @@
 #          Blender pthread as an OffscreenCanvas.
 set -euo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+BLENDER_SRC="${BLENDER_SRC:-$(cd "$ROOT/.." && pwd)}"
 export PATH="$ROOT/emsdk/upstream/emscripten:$PATH"
 BLENDER_GPU="${BLENDER_GPU:-gl}"
 case "$BLENDER_GPU" in
@@ -35,12 +36,12 @@ mkdir -p "$OUT"
 # --- stage runtime assets (same trims as the dev script) --------------------
 echo ">> staging assets -> $STAGE"
 rm -rf "$STAGE"; mkdir -p "$STAGE/5.3" "$STAGE/lib"
-cp -r "$ROOT/blender/scripts"           "$STAGE/5.3/scripts"
-cp -r "$ROOT/blender/release/datafiles" "$STAGE/5.3/datafiles"
+cp -r "$BLENDER_SRC/scripts"           "$STAGE/5.3/scripts"
+cp -r "$BLENDER_SRC/release/datafiles" "$STAGE/5.3/datafiles"
 # Cycles' Python add-on lives with its sources, not in scripts/ (CMake installs
 # it); without it the engine is compiled in but cannot be selected.
 if grep -q "^WITH_CYCLES:BOOL=ON" "$BUILD/CMakeCache.txt" 2>/dev/null; then
-  cp -r "$ROOT/blender/intern/cycles/blender/addon" "$STAGE/5.3/scripts/addons_core/cycles"
+  cp -r "$BLENDER_SRC/intern/cycles/blender/addon" "$STAGE/5.3/scripts/addons_core/cycles"
   find "$STAGE/5.3/scripts/addons_core/cycles" -name '__pycache__' -type d -prune -exec rm -rf {} +
 fi
 # Python under lib/python3.13 so PYTHONHOME=/opfs/assets resolves the stdlib.
@@ -50,6 +51,10 @@ cp -r "$SYSROOT/lib/python3.13" "$STAGE/lib/python3.13"
     && find . -name '__pycache__' -type d -prune -exec rm -rf {} + )
 rm -f "$STAGE/5.3/datafiles/splash_template.xcf"
 python3 "$ROOT/scripts/trim_ocio.py" "$STAGE/5.3/datafiles/colormanagement"
+# ROSSA's build leaves out what leads to Blender's sites (rossa/rebrand.py).
+if [ "${ROSSA_REBRAND:-1}" != 0 ]; then
+  python3 "$ROOT/rossa/rebrand.py" "$STAGE"
+fi
 
 # --- essentials brush assets -> 5.3/datafiles/assets/brushes -----------------
 # Blender 4.3+ ships sculpt/paint brushes as ID *assets* in the bundled
@@ -76,17 +81,17 @@ if [ "${BLENDER_WEB_BUNDLE_BRUSHES:-1}" != "0" ]; then
   ASSETS_SRC=""
   for cand in \
       "$ROOT/demo/brush-assets" \
-      "$ROOT/blender/assets" \
+      "$BLENDER_SRC/assets" \
       $(ls -d "$ROOT"/tests/native/blender-*/5.3/datafiles/assets 2>/dev/null | head -1); do
     if [ -n "$cand" ] && [ "$(stat -c%s "$cand/$sculpt_name" 2>/dev/null || echo 0)" -ge 1024 ]; then
       ASSETS_SRC="$cand"; break
     fi
   done
   # Last resort for a dev checkout: materialize the LFS content in blender/assets.
-  if [ -z "$ASSETS_SRC" ] && [ -e "$ROOT/blender/assets/$sculpt_name" ]; then
-    ( cd "$ROOT/blender" && git lfs pull --include="assets/brushes/**" ) 2>/dev/null || true
-    [ "$(stat -c%s "$ROOT/blender/assets/$sculpt_name" 2>/dev/null || echo 0)" -ge 1024 ] && \
-      ASSETS_SRC="$ROOT/blender/assets"
+  if [ -z "$ASSETS_SRC" ] && [ -e "$BLENDER_SRC/assets/$sculpt_name" ]; then
+    ( cd "$BLENDER_SRC" && git lfs pull --include="assets/brushes/**" ) 2>/dev/null || true
+    [ "$(stat -c%s "$BLENDER_SRC/assets/$sculpt_name" 2>/dev/null || echo 0)" -ge 1024 ] && \
+      ASSETS_SRC="$BLENDER_SRC/assets"
   fi
   echo ">> brush asset source: ${ASSETS_SRC:-<none found>}"
   sculpt_blend="$ASSETS_SRC/$sculpt_name"

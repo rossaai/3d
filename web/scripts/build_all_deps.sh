@@ -10,11 +10,17 @@ wave() {  # wave <name> <script...>
   local name="$1"; shift
   echo "==== wave: $name ===="
   local pids=() s
+  # DEPS_SERIAL=1 builds one dependency at a time (each with NPROC jobs), for
+  # hosts where a wave of parallel builds would hold too much memory.
   for s in "$@"; do
-    ( bash "scripts/build_$s.sh" >"$SC/$s.log" 2>&1; echo "$?" >"$SC/$s.status" ) &
-    pids+=($!)
+    if [ -n "${DEPS_SERIAL:-}" ]; then
+      bash "scripts/build_$s.sh" >"$SC/$s.log" 2>&1; echo "$?" >"$SC/$s.status"
+    else
+      ( bash "scripts/build_$s.sh" >"$SC/$s.log" 2>&1; echo "$?" >"$SC/$s.status" ) &
+      pids+=($!)
+    fi
   done
-  wait "${pids[@]}" || true
+  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || true
   local fail=0 failed=()
   for s in "$@"; do
     local rc; rc=$(cat "$SC/$s.status" 2>/dev/null || echo 1)
@@ -51,9 +57,12 @@ wave oiio oiio
 # libshaderc_combined.a). Run one heavy build per wave (NOT parallel) so the
 # huge Tint/shaderc/glslang compiles don't OOM the runner. Tint clones Dawn and
 # must precede spirv_tools (which reuses Dawn's SPIRV-Tools source tree).
-wave tint    tint
-wave spirv   spirv_tools
-wave shaderc shaderc
+# The OpenGL (wink) build does not use them: WEBGPU_DEPS=0 skips them.
+if [ "${WEBGPU_DEPS:-1}" != 0 ]; then
+  wave tint    tint
+  wave spirv   spirv_tools
+  wave shaderc shaderc
+fi
 
 echo "==== all deps built into wasm-sysroot ===="
 ls -1 wasm-sysroot/lib/*.a

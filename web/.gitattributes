@@ -1,0 +1,3 @@
+# The harness keeps its binaries in git itself, not in LFS (Blender's LFS rules
+# in the top .gitattributes do not reach this folder).
+* !filter !diff !merge
