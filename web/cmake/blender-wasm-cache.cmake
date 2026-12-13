@@ -80,3 +80,13 @@ set(CMAKE_INSTALL_PREFIX     "${CMAKE_BINARY_DIR}/install" CACHE PATH "")
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH CACHE STRING "")
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH CACHE STRING "")
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH CACHE STRING "")
+
+# Blender 5.3: Embree is one option for Cycles and Blender (was WITH_CYCLES_EMBREE),
+# and these libraries are new. None is built for wasm.
+set(WITH_EMBREE              OFF CACHE BOOL "" FORCE)
+set(WITH_JOLT                OFF CACHE BOOL "")
+set(WITH_KTX                 OFF CACHE BOOL "")
+set(WITH_OPENTIMELINEIO      OFF CACHE BOOL "")
+set(WITH_DLSS                OFF CACHE BOOL "")
+set(WITH_GHOST_DBUS          OFF CACHE BOOL "")
+set(WITH_IO_SPZ              OFF CACHE BOOL "")

@@ -29,7 +29,14 @@ if [ ! -x "$VENV/bin/cython" ]; then
   log "creating build venv (cython, ninja)"
   rm -rf "$VENV"
   "$NATIVE_PY" -m venv "$VENV"
-  "$VENV/bin/pip" install -q "cython==3.1.4" "ninja" "packaging"
+  if "$VENV/bin/python" -c "import ssl" 2>/dev/null; then
+    "$VENV/bin/pip" install -q "cython==3.1.4" "ninja" "packaging"
+  else
+    # The build-python has no ssl module when the host has no OpenSSL it finds
+    # (macOS): fetch the wheels with the host's python3, install them offline.
+    python3 -m pip download -q --only-binary=:all: --python-version 3.13 -d "$BLD/numpy-wheels" "cython==3.1.4" "ninja" "packaging"
+    "$VENV/bin/pip" install -q --no-index --find-links "$BLD/numpy-wheels" "cython==3.1.4" "ninja" "packaging"
+  fi
 fi
 export PATH="$VENV/bin:$PATH"
 
@@ -145,7 +152,11 @@ log "builtin modules: $(echo $MODS)"
 
 # --- pure-Python package -------------------------------------------------------
 rm -rf "$B/dest"
-"$VENV/bin/python" "$NPSRC/vendored-meson/meson/meson.py" install -C "$B/build" \
+# On a macOS host meson's install rewrites install names with install_name_tool,
+# which fails on wasm modules; they are deleted below anyway, so skip it.
+mkdir -p "$B/hostbin"
+printf '#!/bin/sh\nexit 0\n' > "$B/hostbin/install_name_tool"; chmod +x "$B/hostbin/install_name_tool"
+PATH="$B/hostbin:$PATH" "$VENV/bin/python" "$NPSRC/vendored-meson/meson/meson.py" install -C "$B/build" \
   --destdir "$B/dest" --no-rebuild --skip-subprojects >/dev/null
 PKG=$(find "$B/dest" -type d -name numpy -path '*site-packages/numpy' | head -1)
 DST="$PYLIB/site-packages/numpy"
