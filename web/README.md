@@ -6,7 +6,12 @@ that runs it. It is the build harness of
 [HeyPuter/blender-wasm](https://github.com/HeyPuter/blender-wasm) by Puter
 Technologies, brought here with its history; the wasm changes to Blender are
 HeyPuter's commits on [HeyPuter/blender](https://github.com/HeyPuter/blender),
-carried onto Blender's stable release. Both are GPL-2.0-or-later, as is Blender.
+carried onto Blender's stable release (v5.3.1). Both are GPL-2.0-or-later, as is
+Blender.
+
+The release build draws with Blender's OpenGL backend on wink (Mesa on WebGPU).
+HeyPuter's experimental WebGPU backend is carried too, but its EEVEE shader
+workarounds were written for the 5.3 alpha and are not part of this base.
 
 ## Building
 
