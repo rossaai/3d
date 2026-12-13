@@ -150,8 +150,10 @@ else
   GPU_FLAGS="-sOFFSCREENCANVAS_SUPPORT=1 -sOFFSCREENCANVASES_TO_PTHREAD=#canvas"
 fi
 
+# The wasm leaves out its name section (about 42 MB) unless RELEASE_DEBUG=-g2
+# asks for function names in crash stacks and profiles.
 WEB_FLAGS="-pthread \
-  -sEXIT_RUNTIME=0 -g2 \
+  -sEXIT_RUNTIME=0 ${RELEASE_DEBUG:-} \
   -O1 \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=1073741824 -sMAXIMUM_MEMORY=4294967296 \
   -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=4194304 \
