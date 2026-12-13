@@ -73,6 +73,14 @@ elseif(SUPPORTS_NEON_BUILD AND SSE2NEON_FOUND)
   set(CXX_HAS_SSE42 FALSE)
   set(CXX_HAS_AVX2 FALSE)
   set(CXX_HAS_F16C FALSE)
+elseif(EMSCRIPTEN)
+  # WebAssembly: Emscripten maps SSE up to 4.2 onto wasm SIMD128, so the regular
+  # SSE4.2 kernel builds for it. OpenImageIO's headers would take their x86
+  # intrinsics path under __SSE2__ (and were built without SIMD), so keep them scalar.
+  set(CXX_HAS_SSE42 TRUE)
+  set(CXX_HAS_AVX2 FALSE)
+  set(CXX_HAS_F16C FALSE)
+  set(CYCLES_SSE42_FLAGS "-msimd128 -msse -msse2 -msse3 -mssse3 -msse4.1 -msse4.2 -DOIIO_NO_SSE=1")
 elseif(WIN32 AND MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   set(CXX_HAS_SSE42 TRUE)
   set(CXX_HAS_AVX2 TRUE)

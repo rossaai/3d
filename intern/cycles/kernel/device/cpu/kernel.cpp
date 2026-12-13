@@ -7,7 +7,8 @@
 /* On x86-64, our minimum is SSE4.2, so avoid the extra kernel and compile this
  * one with SSE4.2 intrinsics.
  */
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__) || defined(_M_X64) || \
+    (defined(__EMSCRIPTEN__) && defined(__wasm_simd128__) && defined(__SSE4_2__))
 #  define __KERNEL_SSE__
 #  define __KERNEL_SSE2__
 #  define __KERNEL_SSE3__
