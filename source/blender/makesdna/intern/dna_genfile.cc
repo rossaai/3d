@@ -267,18 +267,24 @@ int DNA_struct_find_index_without_alias(const SDNA *sdna, const StringRef str)
  * runtime member offsets (reconstruct steps, pointer gathering) match the
  * compiler's actual struct layout. On conventional ABIs they are no-ops
  * (packed == aligned), so this is safe on all platforms. */
-static int sdna_type_alignment(const SDNA *sdna, int type_index);
+static int sdna_type_alignment(const SDNA *sdna, int type_index, int depth = 0);
 
-static int sdna_member_alignment(const SDNA *sdna, const SDNA_StructMember *member)
+static int sdna_member_alignment(const SDNA *sdna,
+                                 const SDNA_StructMember *member,
+                                 const int depth = 0)
 {
   if (ispointer(sdna->members[member->member_index])) {
     return sdna->pointer_size;
   }
-  return sdna_type_alignment(sdna, member->type_index);
+  return sdna_type_alignment(sdna, member->type_index, depth);
 }
 
-static int sdna_type_alignment(const SDNA *sdna, int type_index)
+static int sdna_type_alignment(const SDNA *sdna, int type_index, const int depth)
 {
+  /* A struct that holds itself (a corrupt file) would never end. */
+  if (depth > 64) {
+    return 8;
+  }
   const int struct_index = DNA_struct_find_index_without_alias(sdna, sdna->types[type_index]);
   if (struct_index == -1) {
     /* Built-in scalar: natural alignment equals its size (all are <= 8). */
@@ -288,7 +294,7 @@ static int sdna_type_alignment(const SDNA *sdna, int type_index)
   const SDNA_Struct *st = sdna->structs[struct_index];
   int align = 1;
   for (int i = 0; i < st->members_num; i++) {
-    const int a = sdna_member_alignment(sdna, &st->members[i]);
+    const int a = sdna_member_alignment(sdna, &st->members[i], depth + 1);
     if (a > align) {
       align = a;
     }
@@ -408,8 +414,21 @@ static bool sdna_struct_size_check(const SDNA *sdna,
     members_size += member_size * array_num;
   }
   if (members_size != sdna->types_size[struct_info->type_index]) [[unlikely]] {
-    *r_error_message = "Invalid struct size in SDNA file";
-    return false;
+    /* A file from a mixed-ABI target (wasm32) holds the compiler's implicit padding. */
+    int64_t aligned_size = voided_members_size;
+    for (const SDNA_StructMember &member : Span(struct_info->members, struct_info->members_num)) {
+      const StringRef member_name = sdna->members[member.member_index];
+      const int64_t member_size = ispointer(member_name) ? sdna->pointer_size :
+                                                           sdna->types_size[member.type_index];
+      aligned_size = sdna_align_up(int(aligned_size), sdna_member_alignment(sdna, &member));
+      aligned_size += member_size * sdna->members_array_num[member.member_index];
+    }
+    aligned_size = sdna_align_up(int(aligned_size),
+                                 sdna_type_alignment(sdna, struct_info->type_index));
+    if (aligned_size != sdna->types_size[struct_info->type_index]) {
+      *r_error_message = "Invalid struct size in SDNA file";
+      return false;
+    }
   }
   return true;
 }
