@@ -126,14 +126,14 @@ void Light::sync(ShadowModule &shadows,
 #ifdef __EMSCRIPTEN__
   if (getenv("EEVEE_DUMP_LIGHTS")) {
     fprintf(stderr,
-            "EEVEE_LIGHT type=%d color=(%.4f %.4f %.4f) power[D]=%.5f power[S]=%.5f "
+            "EEVEE_LIGHT type=%d color=(%.4f %.4f %.4f) power_factor[D]=%.5f power_factor[S]=%.5f "
             "z_axis=(%.3f %.3f %.3f) pos=(%.3f %.3f %.3f) energy=%.3f\n",
             int(this->type),
             this->color.x,
             this->color.y,
             this->color.z,
-            this->power[LIGHT_DIFFUSE],
-            this->power[LIGHT_SPECULAR],
+            this->power_factor[LIGHT_DIFFUSE],
+            this->power_factor[LIGHT_SPECULAR],
             double(object_to_world.z_axis().x),
             double(object_to_world.z_axis().y),
             double(object_to_world.z_axis().z),
