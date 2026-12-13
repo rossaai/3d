@@ -26,6 +26,8 @@
 #elif defined(__KERNEL_NEON__)
 #  define SSE2NEON_PRECISE_MINMAX 1
 #  include <sse2neon.h>
+#elif defined(__EMSCRIPTEN__) && defined(__SSE4_2__)
+#  include <nmmintrin.h>
 #endif
 
 /* Floating Point Control, for Embree. */

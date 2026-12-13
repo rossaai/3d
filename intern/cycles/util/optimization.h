@@ -28,6 +28,17 @@
 #      define WITH_CYCLES_OPTIMIZED_KERNEL_AVX2
 #    endif
 
+/* WebAssembly with SIMD128
+ *
+ * Emscripten maps the SSE4.2 intrinsics onto wasm SIMD, so build the regular kernel. */
+
+#  elif defined(__EMSCRIPTEN__) && defined(__wasm_simd128__) && defined(__SSE4_2__)
+
+#    define __KERNEL_SSE__
+#    define __KERNEL_SSE2__
+#    define __KERNEL_SSE3__
+#    define __KERNEL_SSE42__
+
 /* Arm Neon
  *
  * Compile a SSE4 kernel emulated with Neon. Most code is shared with
