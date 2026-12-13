@@ -55,6 +55,11 @@ python3 "$ROOT/scripts/trim_ocio.py" "$STAGE/5.3/datafiles/colormanagement"
 if [ "${ROSSA_REBRAND:-1}" != 0 ]; then
   python3 "$ROOT/rossa/rebrand.py" "$STAGE"
 fi
+# Bytecode for the modules Blender imports when it opens a file, made by the
+# native CPython of the same version (scripts/build_python.sh).
+NATIVE_PY="$ROOT/deps/build/python-native/python"
+[ -f "$NATIVE_PY" ] || NATIVE_PY="$NATIVE_PY.exe"  # case-insensitive disks (macOS)
+"$NATIVE_PY" "$ROOT/rossa/precompile.py" "$STAGE" "$ROOT/rossa/startup-modules.txt"
 
 # --- essentials brush assets -> 5.3/datafiles/assets/brushes -----------------
 # Blender 4.3+ ships sculpt/paint brushes as ID *assets* in the bundled
