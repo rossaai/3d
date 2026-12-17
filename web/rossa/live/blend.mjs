@@ -337,6 +337,7 @@ export const readFile = (bytes, known) => {
   let dna = null;
   let dnaAt = 0;
   let glob = null;
+  const preview = [];
   let ended = false;
   let blocks = 0;
   let segment = null;
@@ -363,6 +364,7 @@ export const readFile = (bytes, known) => {
         dnaAt = at;
       }
       else if (code === "GLOB") glob = bytes.subarray(at, end);
+      else if (code === "REND" || code === "TEST") preview.push(bytes.subarray(at, end));
       else if (!NOT_ID.has(code)) {
         segment = { code, at, end, blocks: 1 };
         raw.push(segment);
@@ -383,7 +385,7 @@ export const readFile = (bytes, known) => {
     const key = library ? `${name}@${library}` : name;
     segments.set(key, { key, code, library, address: view.getUint32(at + 8, true), bytes: bytes.subarray(at, end), blocks: count });
   }
-  return { head: bytes.subarray(0, 12), glob, format, segments, blocks, dnaAt };
+  return { head: bytes.subarray(0, 12), glob, preview, format, segments, blocks, dnaAt };
 };
 
 const addressesOf = (segments) => {
@@ -521,6 +523,9 @@ export const documentOf = (file) => {
 /** What a file adds around the document to be a file again: its windows, its settings and its description. */
 export const shellOf = (file) => ({
   head: file.head.slice(),
+  // The scenes' render info and the thumbnail file browsers show. Only Blender with a window draws them, so a saved
+  // file carries the ones it was opened with.
+  preview: file.preview.map((block) => block.slice()),
   glob: file.glob.slice(),
   format: file.format,
   own: [...file.segments.values()].filter((s) => OWN.has(s.code)).map((s) => s.bytes.slice()),
@@ -1364,6 +1369,7 @@ export const writeFile = (shell, document) => {
   const dna = shell.format.padded();
   return concat([
     shell.head,
+    ...shell.preview,
     shell.glob,
     ...shell.own,
     ...[...document.values()].sort((a, b) => rank(a) - rank(b)).map((entry) => entry.bytes),
