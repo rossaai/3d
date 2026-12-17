@@ -177,6 +177,7 @@ blender-gl: configure-blender-gl
 # demo/public/{blender.js,blender.wasm.zst,assets.tar.zst} from build-blender-gl.
 blender-release-gl: blender-gl
 	BLENDER_GPU=gl bash scripts/link_blender_release.sh
+	bash scripts/link_blender_core.sh
 
 # ---------------------------------------------------------------------------
 # Full Blender → browser (WebGPU). Web-relink the built blender objects with
