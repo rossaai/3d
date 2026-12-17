@@ -55,6 +55,7 @@ python3 "$ROOT/scripts/trim_ocio.py" "$STAGE/5.3/datafiles/colormanagement"
 if [ "${ROSSA_REBRAND:-1}" != 0 ]; then
   python3 "$ROOT/rossa/rebrand.py" "$STAGE"
 fi
+python3 "$ROOT/rossa/without_ctypes.py" "$STAGE"
 # Bytecode for the modules Blender imports when it opens a file, made by the
 # native CPython of the same version (scripts/build_python.sh).
 NATIVE_PY="$ROOT/deps/build/python-native/python"

@@ -38,6 +38,7 @@
 /demo/node_modules/
 /demo/dist/
 /demo/.stage/
+/demo/public/core/
 /demo/public/blender.js
 /demo/public/blender.wasm.zst
 /demo/public/assets.tar.zst
