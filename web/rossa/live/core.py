@@ -50,11 +50,19 @@ def settle():
                 bpy.ops.object.mode_set(mode='OBJECT')
 
 
+def settle_in():
+    """Scripts read the file's own name, and one that saves writes here, not to the person's file. The document is
+    the host's, so this copy only takes memory."""
+    home = '/work/' + NAME['file']
+    bpy.ops.wm.save_as_mainfile(filepath=home, copy=False, compress=False, check_existing=False)
+    open(home, 'wb').close()
+
+
 def opened(request):
     bpy.ops.wm.open_mainfile(filepath=request['path'], load_ui=False)
+    os.remove(request['path'])
     NAME['file'] = request['name']
-    # Scripts read the file's own name, and one that saves writes here, not to the person's file.
-    bpy.ops.wm.save_as_mainfile(filepath='/work/' + request['name'], copy=False, compress=False, check_existing=False)
+    settle_in()
     bpy.context.preferences.edit.undo_memory_limit = 128
     bpy.ops.ed.undo_push(message='Opened')
     seen['files'] = files()
@@ -75,10 +83,11 @@ def ran(request):
         if note in bpy.app.handlers.save_post:
             bpy.app.handlers.save_post.remove(note)
     settle()
-    home = '/work/' + NAME['file']
-    if bpy.data.filepath != home:
+    if bpy.data.filepath != '/work/' + NAME['file']:
         # A script that starts from an empty scene or opens another file puts that in this document.
-        bpy.ops.wm.save_as_mainfile(filepath=home, copy=False, compress=False, check_existing=False)
+        settle_in()
+    elif saved:
+        open(bpy.data.filepath, 'wb').close()
     if saved.get('/work/' + NAME['file']):
         answer['saved'] = 'The open project saves itself: every change is written to the file as you make it.'
     exports = written()

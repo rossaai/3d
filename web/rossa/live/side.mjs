@@ -25,6 +25,13 @@ export class Side {
     return this.module.FS.readFile(path);
   }
 
+  /** A write of Blender's state, which is read once: a large file twice in its memory is worth avoiding. */
+  readOnce(path) {
+    const bytes = this.module.FS.readFile(path);
+    this.module.FS.unlink(path);
+    return bytes;
+  }
+
   /** Takes a printed line; false when it is not one of live.py's. */
   line(line) {
     if (!line.startsWith("ROSSA_LIVE ")) return false;

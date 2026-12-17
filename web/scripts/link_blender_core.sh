@@ -12,7 +12,7 @@ export PATH="$ROOT/emsdk/upstream/emscripten:$PATH"
 BUILD="${BUILD:-$ROOT/build-blender-gl}"
 OUT="${OUT:-$HERE/demo/public/core}"
 SYSROOT="$ROOT/wasm-sysroot"
-THREADS="${THREADS:-8}"
+THREADS="${THREADS:-6}"
 mkdir -p "$OUT"
 
 raw=$(ninja -C "$BUILD" -t commands blender | grep -- "-o bin/blender.js" | tail -1)
@@ -32,7 +32,7 @@ FLAGS="-pthread -sEXIT_RUNTIME=0 ${RELEASE_DEBUG:-} -O1 \
   -sWASMFS -sFORCE_FILESYSTEM=1 -std=c++17 -I$ROOT/emsdk/upstream/emscripten/system/lib/wasmfs \
   $HERE/demo/localdir_backend.cpp $HERE/demo/provider_backend.cpp \
   --js-library $HERE/demo/localdir_lib.js --js-library $HERE/demo/provider-fs.js \
-  -sEXPORTED_RUNTIME_METHODS=FS,ENV,HEAPU8 \
+  -sEXPORTED_RUNTIME_METHODS=FS,ENV,HEAPU8,PThread \
   -sENVIRONMENT=node -sMODULARIZE=1 -sEXPORT_NAME=createBlender -sASSERTIONS=1 -sERROR_ON_UNDEFINED_SYMBOLS=0 \
   $SYSROOT/lib/numpy_inittab.o $SYSROOT/lib/libnumpy.a"
 

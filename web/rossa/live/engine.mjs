@@ -66,6 +66,9 @@ const readAssets = (path) => {
   };
 };
 
+/** Each thread holds about 30 MB, and a script rarely uses more than one; renders are the installed Blender's. */
+const THREADS = 4;
+
 export class Engine {
   /** `python` holds modules the host adds, by name; agents' scripts can import them too. */
   constructor(module, python = {}) {
@@ -92,7 +95,7 @@ export class Engine {
     };
     const assets = readAssets(at("../assets.tar"));
     const options = {
-      arguments: ["-b", "--factory-startup", "--python-exit-code", "3", "--python", "/rossa/core.py"],
+      arguments: ["-b", "-t", String(THREADS), "--factory-startup", "--python-exit-code", "3", "--python", "/rossa/core.py"],
       print: line,
       printErr: line,
       geckoProviders: { 0: assets },
@@ -126,6 +129,11 @@ export class Engine {
       },
       onAbort: (what) => this.fail(`Blender stopped: ${what}`),
       onExit: (code) => this.fail(`Blender ended (${code})`),
+    };
+    this.stop = () => {
+      this.fail("it was not needed for a while");
+      options.PThread?.terminateAllThreads();
+      assets.close();
     };
     const start = createRequire(import.meta.url)(at("blender_node.js"));
     start(options).catch((error) => this.fail(String(error?.message ?? error)));

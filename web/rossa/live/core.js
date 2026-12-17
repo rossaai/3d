@@ -22,6 +22,8 @@ const KEPT_BYTES = 64 * 2 ** 20;
  * a million, and each change then costs a second (README.md).
  */
 const MAX_BLOCKS = 150_000;
+/** Blender leaves a document no agent worked in for this long: it holds far more memory than the document. */
+const ENGINE_FOR = 3 * 60_000;
 const COLORS = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599", "#e03131", "#6741d9"];
 
 let program = null;
@@ -131,6 +133,18 @@ export class LiveCore {
     this.behind = new Set();
     this.work = Promise.resolve();
     this.saved = null;
+    this.idle = null;
+    if (hosted) this.rest();
+  }
+
+  rest() {
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => {
+      (this.engine ?? spare)?.stop();
+      this.engine = spare = this.have = null;
+      this.behind.clear();
+      this.follower = new Follower();
+    }, ENGINE_FOR);
   }
 
   /**
@@ -151,7 +165,7 @@ export class LiveCore {
       if (engine.stopped !== null) throw error;
       throw new Error(`Blender could not read it: ${String(error.message).trim().split("\n").at(-1)}`);
     }
-    const written = new Uint8Array(engine.side.read(out.path));
+    const written = new Uint8Array(engine.side.readOnce(out.path));
     const file = readFile(written);
     const core = new LiveCore({ ...file, format }, name, token);
     core.engine = engine;
@@ -409,7 +423,8 @@ export class LiveCore {
     // Renders are one answer here, so there is never a job to follow or stop.
     if (method === "engine.execute" && (params.command === "jobs.list" || params.command === "jobs.cancel")) return JSON.stringify(params.command === "jobs.list" ? [] : null);
     if (method === "engine.execute" && typeof params.copyFrom === "number") return JSON.stringify(this.copyPart(held, params.copyFrom));
-    const turn = this.work.then(() => this.ask(held, method, params));
+    clearTimeout(this.idle);
+    const turn = this.work.then(() => this.ask(held, method, params)).finally(() => this.rest());
     this.work = turn.catch(() => {});
     return turn.then((answer) => JSON.stringify(answer ?? null));
   }
@@ -473,7 +488,7 @@ export class LiveCore {
       this.have = document;
       this.behind.clear();
       const { out } = await engine.side.ask({ op: "open", path: "/tmp/rossa/live/open.blend", name: fileName(this.name) });
-      this.follower.take(new Uint8Array(engine.side.read(out.path)), document);
+      this.follower.take(new Uint8Array(engine.side.readOnce(out.path)), document);
     }
     while (this.behind.size > 0) {
       const document = new Map(this.document);
@@ -484,14 +499,14 @@ export class LiveCore {
       const { out } = await engine.side.take(planTake(this.shell, this.have, document, keys, gone), "Changes by others");
       for (const key of keys) this.have.set(key, document.get(key));
       for (const key of gone) this.have.delete(key);
-      this.follower.take(new Uint8Array(engine.side.read(out.path)), this.have);
+      this.follower.take(new Uint8Array(engine.side.readOnce(out.path)), this.have);
     }
     return engine;
   }
 
   /** Orders what a script changed in the core's Blender. Returns what its agent should know. */
   takeOwn(held, out) {
-    const { changed, removed } = this.follower.take(new Uint8Array(this.engine.side.read(out.path)), this.have);
+    const { changed, removed } = this.follower.take(new Uint8Array(this.engine.side.readOnce(out.path)), this.have);
     if (changed.size + removed.length === 0) return [];
     const made = [...changed.values()].map((entry) => ({ entry, base: this.have.get(entry.key)?.bytes }));
     for (const entry of changed.values()) this.have.set(entry.key, entry);
