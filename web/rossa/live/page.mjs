@@ -103,10 +103,15 @@ export const join = ({ link, name, canvas, place, send, failed, conflict }) => {
     side.tell({ op: "hands", full });
   };
   const listen = () => {
+    const touch = () => panel.touch();
     canvas.addEventListener("pointerdown", () => {
       pressed++;
       hands();
     }, true);
+    canvas.addEventListener("pointerdown", touch, true);
+    canvas.addEventListener("pointermove", touch, true);
+    canvas.addEventListener("wheel", touch, { capture: true, passive: true });
+    addEventListener("keydown", touch, true);
     const released = () => {
       pressed = 0;
       setTimeout(hands, 30);
