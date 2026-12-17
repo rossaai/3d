@@ -405,7 +405,7 @@ export class LiveCore {
     this.work = this.looking;
   }
 
-  showing(engine, { nodes, meshes, back }, seq, ms) {
+  showing(engine, { nodes, meshes, back, camera }, seq, ms) {
     const known = new Map(meshes.map((mesh) => [mesh.g, mesh]));
     for (const mesh of meshes) {
       const path = `/tmp/rossa/view/${mesh.g}`;
@@ -431,7 +431,7 @@ export class LiveCore {
       for (const shape of shapes) held.has.add(shape.g);
       for (const g of held.has) if (!known.has(g)) held.has.delete(g);
       if (!first && put.length + gone.length === 0) continue;
-      const head = { t: "view", seq, first, back, put, gone, shapes: shapes.map(({ bytes, ...rest }) => rest), ms: Math.round(ms) };
+      const head = { t: "view", seq, first, back, camera, put, gone, shapes: shapes.map(({ bytes, ...rest }) => rest), ms: Math.round(ms) };
       this.send(held.seat, pack(head, shapes.map((shape) => shape.bytes)));
     }
   }

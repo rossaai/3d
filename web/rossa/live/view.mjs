@@ -136,7 +136,7 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
   };
 
   // ---- The camera: drag turns, two fingers or the wheel go nearer, shift or a right drag moves ------------------
-  const camera = { target: [0, 0, 0], distance: 10, yaw: -0.8, pitch: 0.45, framed: false };
+  const camera = { target: [0, 0, 0], distance: 10, yaw: -0.8, pitch: 0.45, fov: 0.7, framed: false };
   const frame = () => {
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
@@ -157,6 +157,18 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
     camera.target = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
     camera.distance = Math.max(0.01, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1.1);
     camera.framed = true;
+  };
+  /** Starts where the scene's camera looks from, turning about the point of the scene in front of it. */
+  const fromCamera = ({ m, fov }) => {
+    frame();
+    const eye = [m[12], m[13], m[14]];
+    const forward = normalize([-m[8], -m[9], -m[10]]);
+    const ahead = Math.max(0.01, dot(sub(camera.target, eye), forward));
+    camera.target = eye.map((v, i) => v + forward[i] * ahead);
+    camera.distance = ahead;
+    camera.pitch = Math.asin(Math.max(-1, Math.min(1, -forward[2])));
+    camera.yaw = Math.atan2(-forward[1], -forward[0]);
+    camera.fov = fov;
   };
   const pointers = new Map();
   let pinch = null;
@@ -196,6 +208,7 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
   canvas.addEventListener("pointercancel", up);
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("dblclick", () => {
+    camera.fov = 0.7;
     frame();
     draw();
   });
@@ -228,7 +241,7 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
     gl.useProgram(program);
     const eye = camera.target.map((v, i) => v + eyeOffset()[i]);
     gl.uniformMatrix4fv(at.view, false, lookAt(eye, camera.target));
-    gl.uniformMatrix4fv(at.projection, false, perspective(0.7, width / height, camera.distance / 1000, camera.distance * 100));
+    gl.uniformMatrix4fv(at.projection, false, perspective(camera.fov, width / height, camera.distance / 1000, camera.distance * 100));
     gl.uniform3fv(at.eye, eye);
     for (const node of nodes.values()) {
       const shape = shapes.get(node.g);
@@ -242,7 +255,7 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
       }
     }
     gl.bindVertexArray(null);
-    if (firstAt === null && nodes.size > 0) {
+    if (firstAt === null && seq >= 0) {
       firstAt = performance.now() - opened;
       shown({ ms: Math.round(firstAt), bytes: bytesIn });
     }
@@ -264,7 +277,10 @@ export const watch = ({ link, canvas, send, failed, told = () => {}, shown = () 
     for (const name of head.gone) nodes.delete(name);
     for (const node of head.put) nodes.set(node.n, { ...node, matrix: new Float32Array(node.m), turn: normalMatrix(node.m) });
     forget();
-    if (!camera.framed) frame();
+    if (!camera.framed) {
+      if (head.camera) fromCamera(head.camera);
+      else frame();
+    }
     draw();
   };
   const hear = (frame) => {

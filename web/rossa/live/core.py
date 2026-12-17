@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The host's Blender: no window, and only agents work in it. Runs inside `blender -b --python` until it ends."""
 import json
+import math
 import os
 import re
 import sys
@@ -377,9 +378,16 @@ def view(request):
         nodes.append({'n': name, 'g': found['g'], 'm': matrix, 'c': [colour(slot.material) for slot in ob.material_slots] or [colour(None)]})
     VIEW['shapes'] = {key: value for key, value in made.items() if value is not None}
     meshes = {value['g']: value for value in VIEW['shapes'].values()}
-    world = bpy.context.scene.world
-    back = list(world.color) if world is not None else [0.05, 0.05, 0.05]
-    return {'answer': {'nodes': nodes, 'meshes': list(meshes.values()), 'back': [round(v, 4) for v in back[:3]]}}
+    scene = bpy.context.scene
+    back = list(scene.world.color) if scene.world is not None else [0.05, 0.05, 0.05]
+    camera = None
+    if scene.camera is not None and scene.camera.type == 'CAMERA':
+        r = scene.render
+        aspect = (r.resolution_x * r.pixel_aspect_x) / max(1, r.resolution_y * r.pixel_aspect_y)
+        data = scene.camera.data
+        tall = 2 * math.atan(math.tan(data.angle / 2) / aspect) if data.sensor_fit != 'VERTICAL' and aspect >= 1 else data.angle
+        camera = {'m': [round(v, 6) for column in scene.camera.matrix_world.transposed() for v in column], 'fov': round(tall, 5)}
+    return {'answer': {'nodes': nodes, 'meshes': list(meshes.values()), 'back': [round(v, 4) for v in back[:3]], 'camera': camera}}
 
 
 live.handlers.update(open=opened, run=ran, inspect=inspect, command=command, view=view)
