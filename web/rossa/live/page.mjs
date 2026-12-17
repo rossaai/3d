@@ -188,6 +188,6 @@ export const join = ({ link, name, canvas, place, send, failed, conflict }) => {
       while (performance.now() < until && (full || outgoing > 0 || panel.replica.local.size > 0)) await new Promise((resolve) => setTimeout(resolve, 20));
     },
     /** For tests: whether nothing waits on either side, and a hash of the document. */
-    state: () => ({ seq: panel.replica.seq, pending: panel.replica.pending, behind: panel.behind.size, digest: panel.replica.digest(), peers: panel.replica.peers.size }),
+    state: () => ({ seq: panel.replica.seq, pending: panel.replica.pending, behind: panel.behind.size, digest: panel.replica.digest(), peers: panel.replica.peers.size, waiting: [...panel.behind], held: [...panel.held], busy: panel.busy, taking: panel.taking, resting: panel.resting }),
   };
 };

@@ -73,7 +73,8 @@ export class Panel {
       this.follower.adopt(changed.keys());
       this.replica.change([...changed.values()], bases, known);
     }
-    void this.settle();
+    // After the caller says the write was read: until then Blender takes nothing in.
+    queueMicrotask(() => void this.settle());
   }
 
   /** The person let go of what they were editing, or took something up: `held` is live.py's `busy`. */
@@ -120,8 +121,11 @@ export class Panel {
           this.held = new Set(answer.held);
           continue;
         }
-        // The person did something first: their Blender writes it, and `wrote` comes back here.
-        if (answer.dirty) break;
+        // The person did something first, or the last write is still being read: a moment later.
+        if (answer.dirty) {
+          setTimeout(() => void this.settle(), 50);
+          break;
+        }
         for (const key of keys) {
           this.have.set(key, document.get(key));
           if (this.replica.document.get(key) === document.get(key)) this.behind.delete(key);
