@@ -6,6 +6,8 @@ import { Replica } from "./replica.mjs";
 
 /** Others' changes come in at most this share of the time, so the editor keeps answering in a busy document. */
 const SHARE = 0.4;
+/** That share holds while the person used the editor this recently: someone only watching sees each change at once. */
+const WORKING = 1000;
 
 export class Panel {
   /**
@@ -23,6 +25,7 @@ export class Panel {
     this.busy = false;
     this.taking = false;
     this.resting = false;
+    this.touched = -Infinity;
     this.replica = new Replica({
       token,
       build,
@@ -84,6 +87,11 @@ export class Panel {
     void this.settle();
   }
 
+  /** The person moved the pointer, pressed a key or turned the wheel in the editor. */
+  touch() {
+    this.touched = performance.now();
+  }
+
   /** Whether others' changes still wait, for a tool to end or for the host to confirm the person's own. */
   get waiting() {
     return this.behind.size > 0;
@@ -143,7 +151,7 @@ export class Panel {
     } finally {
       this.taking = false;
     }
-    if (!took) return;
+    if (!took || performance.now() - this.touched > WORKING) return;
     this.resting = true;
     setTimeout(
       () => {
