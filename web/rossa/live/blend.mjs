@@ -472,7 +472,7 @@ const visitPointers = (format, view, block, known, visit) => {
   if (any) for (let at = body; at < end; at += 4) visit(at);
 };
 
-const renumber = (format, bytes, blocks, address, ids) => {
+const renumber = (format, bytes, blocks, address, ids, keep = false) => {
   const view = viewOf(bytes);
   const map = new Map();
   let next = address;
@@ -483,9 +483,9 @@ const renumber = (format, bytes, blocks, address, ids) => {
   }
   const known = (value) => map.has(value) || ids.has(value);
   for (const block of blocks) {
-    visitPointers(format, view, block, known, (at) => {
+    visitPointers(format, view, block, keep ? (value) => map.has(value) || value !== 0 : known, (at) => {
       const value = view.getUint32(at, true);
-      if (value === 0 || (ids.has(value) && !map.has(value))) return;
+      if (value === 0 || ((keep || ids.has(value)) && !map.has(value))) return;
       view.setUint32(at, map.get(value) ?? 0, true);
     });
   }
@@ -749,12 +749,14 @@ const matchBlocks = (from, to) => {
     if (a.struct === 0) continue;
     const { size } = from.format.structs[a.struct];
     const leaves = from.format.leaves(a.struct);
+    // An item's neighbours are found through its list, by what it is, never by where it stands.
+    const linked = isListed(leaves);
     for (let e = 0; (e + 1) * size <= Math.min(a.length, b.length) - HEAD; e++) {
       const x = a.at + HEAD + e * size;
       const y = b.at + HEAD + e * size;
-      for (const leaf of leaves) {
+      for (const [n, leaf] of leaves.entries()) {
         if (leaf.list) pairAll(from.list(x + leaf.at), to.list(y + leaf.at));
-        else if (leaf.pointer) {
+        else if (leaf.pointer && !(linked && n < 2)) {
           const p = from.to(from.word(x + leaf.at));
           const q = to.to(to.word(y + leaf.at));
           pair(p, q);
@@ -900,7 +902,8 @@ export const merge = (format, base, first, later, address, ids) => {
   }
 
   const counts = []; // [block of the result, offset, value]: how long a merged array is
-  const skip = new Set(); // Blocks of the base whose own values stay the later change's
+  const skip = new Set(); // Blocks of the base whose counts stay the later change's
+  const groups = []; // [block of the earlier, of the later]: custom properties where there were none
   const pairs = [];
   for (let i = 0; i < B.blocks.length; i++) if (toF.there[i] >= 0 && toL.there[i] >= 0) pairs.push([i, toF.there[i], toL.there[i]]);
 
@@ -930,6 +933,8 @@ export const merge = (format, base, first, later, address, ids) => {
     const [x, y] = [F.body(tf), L.body(tl)];
     if (before.length === x.length && before.length === y.length) continue;
     done.add(tb);
+    // Both came to the same: each Blender gives an object as many slots as its mesh has materials.
+    if (same(x, y)) continue;
     const at = (X, i) => X.blocks[i].at + HEAD + e * size;
     if (many) {
       // A list of pointers: material slots, the items of a node group's interface.
@@ -1036,13 +1041,14 @@ export const merge = (format, base, first, later, address, ids) => {
     }
     const { size } = format.structs[block.struct];
     const leaves = format.leaves(block.struct);
-    const keeps = skip.has(b) || (frozen && b !== 0 && !leaves.some((leaf) => leaf.list));
+    const keeps = (frozen && b !== 0 && !leaves.some((leaf) => leaf.list));
     const linked = isListed(leaves);
     for (let e = 0; (e + 1) * size <= x.length - HEAD; e++) {
       const [p, q, r] = [x.at + HEAD + e * size, y.at + HEAD + e * size, z.at + HEAD + e * size];
       leaves.forEach((leaf, n) => {
         if (leaf.list) return;
         if (keeps || (frozen && b === 0)) return;
+        if (skip.has(b) && COUNT.test(leaf.name)) return;
         // An item's next and previous come from its list.
         if (linked && n < 2) return;
         const write = e * size + leaf.at;
@@ -1053,6 +1059,12 @@ export const merge = (format, base, first, later, address, ids) => {
           const then = L.word(r + leaf.at);
           // New arrays both made were joined above.
           if (arrays.get(L.to(then))?.tf === F.to(now) && F.to(now) >= 0) return;
+          // Both gave it its first custom property: one group with both.
+          const [made, kept] = [F.to(now), L.to(then)];
+          if (was === 0 && made >= 0 && kept >= 0 && isGroup(F, made) && isGroup(L, kept)) {
+            groups.push([made, kept]);
+            return;
+          }
           if (leadsWhere(B, was, toL) !== leadsTo(L, then)) {
             if (translate(now) !== then) values++;
             return;
@@ -1123,9 +1135,19 @@ export const merge = (format, base, first, later, address, ids) => {
     place.set(key, at);
     return at;
   };
+  for (const [f, l] of groups) {
+    const at = format.leaves(F.blocks[f].struct).find((leaf) => leaf.list).at;
+    const [jf, kl] = [F.list(F.blocks[f].at + HEAD + at), L.list(L.blocks[l].at + HEAD + at)];
+    const there = new Set(L.keys(kl));
+    const keys = F.keys(jf);
+    listsOf.push([l, at, [...jf.filter((_, i) => !there.has(keys[i])).map((i) => `f${i}`), ...kl.map((i) => `l${i}`)]]);
+  }
   for (const [l, at, order] of listsOf) {
     const items = order.map(itemOf);
     settle();
+    // A group of custom properties also counts them.
+    const length = isProperty(L, l) ? format.leaves(L.blocks[l].struct).find((leaf) => leaf.name === "len") : undefined;
+    if (length) counts.push([l, length.at, 4, order.length]);
     const address = (i) => (i === undefined ? 0 : out[i].address);
     const view = viewOf(bodyOf(l));
     view.setUint32(at, address(items[0]), true);
@@ -1173,6 +1195,10 @@ const assemble = (format, out, address, ids) => {
   renumber(format, bytes, blocksOf(bytes), address, ids);
   return bytes;
 };
+
+const isProperty = (graph, i) => graph.blocks[i].struct > 0 && graph.format.structs[graph.blocks[i].struct].type === "IDProperty";
+/** A custom property that holds others, as each datablock's first one does (IDP_GROUP). */
+const isGroup = (graph, i) => isProperty(graph, i) && graph.bytes[graph.blocks[i].at + HEAD + graph.format.offsets("IDProperty").type] === 6;
 
 /** An item of a linked list starts with its next and its previous. */
 const isListed = (leaves) => leaves[0]?.pointer === true && leaves[1]?.pointer === true && /next/.test(leaves[0].name) && /prev/.test(leaves[1].name);
@@ -1247,7 +1273,8 @@ const readdress = (format, entry, moved, rename, ids) => {
     bytes.set(encoder.encode(rename).subarray(0, format.nameSize - 1), at);
     view.setUint32(8, address, true);
   }
-  renumber(format, bytes, blocks, address, new Set([...ids, ...moved.values()]));
+  // What it names that someone deleted meanwhile is cleared where the change is merged, not here.
+  renumber(format, bytes, blocks, address, ids, true);
   return { ...entry, key, address, bytes };
 };
 

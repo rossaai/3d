@@ -30,6 +30,8 @@ export class Replica {
     /** Own changes by key: {entry, base}; `base` undefined for something new, `entry` null for something removed. */
     this.local = new Map();
     this.sent = null;
+    /** Whether `local` was made in a document the host has replaced since. */
+    this.away = false;
     this.peers = new Map();
   }
 
@@ -68,7 +70,8 @@ export class Replica {
 
   flush() {
     if (!this.welcomed || this.sent !== null || this.local.size === 0) return;
-    this.sent = { id: this.next++, changes: this.local, offline: false };
+    this.sent = { id: this.next++, changes: this.local, offline: this.away };
+    this.away = false;
     this.local = new Map();
     this.sendChange(false);
   }
@@ -131,6 +134,7 @@ export class Replica {
     }
     this.seq = head.seq;
     this.welcomed = true;
+    this.away ||= another && this.local.size > 0;
     if (this.sent !== null) {
       // Ordered before the connection went: the document above, or what the host sends next, holds it.
       if (file !== undefined && head.last >= this.sent.id) this.sent = null;

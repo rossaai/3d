@@ -1,89 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-// A core and a person's Blender, both real and both without a window, work on one file at random and at once.
-// Afterwards the host's document, the core's Blender and the person's must hold the same.
+// A core and a person's Blender work on one file at random and at once. Afterwards the host's document, the core's
+// Blender and the person's must hold the same.
 //   node pair.mjs <release>/core <file.blend> [rounds] [seed]
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { gunzipSync, gzipSync } from "node:zlib";
 
-const [folder, file, rounds = "20", seed = "7"] = process.argv.slice(2);
-const load = (name) => import(pathToFileURL(path.join(path.resolve(folder), name)).href);
-const { LiveCore, initSync, prewarm } = await load("core.js");
-const { Engine } = await load("engine.mjs");
-const { Panel } = await load("panel.mjs");
-const { blocksOf, same } = await load("blend.mjs");
-const { framesOf, Joiner } = await load("wire.mjs");
-const { build } = JSON.parse(readFileSync(path.join(folder, "build.json"), "utf8"));
-const module = await WebAssembly.compile(readFileSync(path.join(folder, "core_bg.wasm")));
+import { agent, ana, blend, core, file, LiveCore, more, run, settled } from "./two.mjs";
 
-const clock = performance.now();
-const since = () => Math.round(performance.now() - clock);
-initSync({ module });
-await prewarm();
-console.log("core ready", since(), "ms");
-const core = await LiveCore.open(new Uint8Array(readFileSync(file)), path.basename(file), "t");
-console.log("opened", since(), "ms;", core.document.size, "datablocks");
-
-export const person = async (name) => {
-  const seat = core.connect();
-  const joiner = new Joiner();
-  const notes = [];
-  const opened = Promise.withResolvers();
-  const panel = new Panel({
-    token: "t",
-    build,
-    name,
-    io: {
-      send: (body) => {
-        for (const frame of framesOf(new Uint8Array(gzipSync(body)), true)) core.receive(seat, frame);
-      },
-      open: (bytes) => opened.resolve(bytes),
-      told: (note) => notes.push(note),
-      refused: (reason) => opened.reject(new Error(reason)),
-      conflict: () => {},
-      peers: () => {},
-      took: (keys, gone, ms) => process.env.TIMES && console.log(`  ${name} took ${keys.length + gone.length} in ${ms} ms`, keys.slice(0, 6).join(" ")),
-    },
-  });
-  const me = { name, seat, panel, notes, joiner, engine: new Engine(module) };
-  me.hear = (frame) => {
-    const whole = joiner.add(frame);
-    if (whole) panel.replica.receive(whole.gzipped ? new Uint8Array(gunzipSync(whole.body)) : whole.body);
-  };
-  people.push(me);
-  panel.replica.connected();
-  deliver();
-  const bytes = await opened.promise;
-  await me.engine.ready;
-  me.engine.side.write("/tmp/rossa/live/open.blend", bytes);
-  const { out } = await me.engine.side.ask({ op: "open", path: "/tmp/rossa/live/open.blend", name: "document.web.blend" });
-  panel.ready(me.engine.side, out);
-  // A script stands in for the person's hands; the page hears of an undo step instead.
-  me.run = async (code) => {
-    const reply = await me.engine.side.ask({ op: "run", code });
-    if (reply.answer.error) throw new Error(reply.answer.error);
-    panel.wrote(reply.out);
-    deliver();
-    return reply.answer;
-  };
-  return me;
-};
-const people = [];
-const deliver = () => {
-  const out = core.take();
-  for (let i = 0; i < out.length; i += 2) people.find((each) => each.seat === out[i])?.hear(out[i + 1]);
-};
-const agent = core.agent("Agent");
-const run = async (code) => {
-  const answer = JSON.parse(await core.request(agent, "python.run", JSON.stringify({ code })));
-  deliver();
-  if (answer.error) throw new Error(answer.error);
-  return answer;
-};
-const ana = await person("Ana");
-console.log("person ready", since(), "ms");
-
+const [rounds = "20", seed = "7"] = more;
+const { blocksOf } = blend;
 let state = Number(seed);
 const pick = (n) => (state = (state * 1103515245 + 12345) & 0x7fffffff) % n;
 const mesh = () => `o=sorted((o for o in bpy.data.objects if o.type=='MESH'),key=lambda o:o.name)[${pick(6)}]`;
@@ -102,17 +26,6 @@ const edits = [
   (n) => `bpy.context.scene.render.resolution_x=${1000 + n}`,
   (n) => `${mesh()}\no.vertex_groups.new(name='G${n}')`,
 ];
-const settled = async () => {
-  for (let i = 0; i < 6000; i++) {
-    deliver();
-    if (ana.panel.replica.pending === 0 && !ana.panel.waiting && !ana.panel.taking) return;
-    await ana.panel.settle();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`never settled: ${JSON.stringify({ pending: ana.panel.replica.pending, behind: [...ana.panel.behind] })}`);
-};
-/** What a Blender writes of the document, told apart from the host's in words. */
-const unlike = (mine) => [...core.document.keys()].filter((key) => !mine.has(key)).concat([...mine].filter(([key, entry]) => !core.document.has(key) || !same(core.document.get(key).bytes, entry.bytes)).map(([key]) => key));
 /** Where a Blender's bytes are not the document's, by field. */
 const fieldsApart = (keys) => {
   const out = {};
@@ -140,6 +53,30 @@ const fieldsApart = (keys) => {
   return out;
 };
 const told = new Map();
+const log = [];
+if (process.env.TRACE) {
+  const r = ana.panel.replica;
+  const change = r.change.bind(r);
+  r.change = (entries, bases, removed) => {
+    const same = (k) => k.startsWith("OBSame");
+    if (entries.some((e) => same(e.key)) || removed.some(same)) log.push(`ana sends ${entries.map((e) => e.key).filter(same)} removed ${removed.filter(same)}`);
+    return change(entries, bases, removed);
+  };
+  const take = ana.panel.side.take.bind(ana.panel.side);
+  ana.panel.side.take = (plan, who) => {
+    const keys = [...plan.names, ...plan.gone].filter((k) => k.startsWith("OBSame"));
+    if (keys.length) log.push(`ana takes ${plan.names.filter((k) => k.startsWith("OBSame"))} gone ${plan.gone.filter((k) => k.startsWith("OBSame"))}`);
+    return take(plan, who);
+  };
+  const ch = r.changed.bind(r);
+  r.changed = (message) => {
+    const h = message.head;
+    if (h.renames && Object.keys(h.renames).length) log.push(`renames ${JSON.stringify(h.renames)}`);
+    const ks = h.entries.map((e) => e.k).filter((k) => k.startsWith("OBSame")).concat(h.gone.filter((k) => k.startsWith("OBSame")).map((k) => "-" + k));
+    if (ks.length) log.push(`host ${h.by === r.client ? "acks ana" : "orders core"}: ${ks}`);
+    return ch(message);
+  };
+}
 const latency = [];
 let bad = 0;
 for (let round = 0; round < Number(rounds); round++) {
@@ -147,8 +84,13 @@ for (let round = 0; round < Number(rounds); round++) {
   const both = [[], []];
   for (let j = 0; j < 2; j++) for (const list of both) list.push(edits[pick(edits.length)](n * 10 + j + (list === both[0] ? 0 : 5)));
   const began = performance.now();
+  log.push(`round ${round}: core ${both[0].join("; ").replace(/\n/g, " ")} || person ${both[1].join("; ").replace(/\n/g, " ")}`);
   const results = await Promise.all([run(both[0].join("\n")), ana.run(both[1].join("\n"))]);
   await settled();
+  if (process.env.TRACE) {
+    const keys = (m) => [...m.keys()].filter((k) => k.startsWith("OBSame")).sort().join(",");
+    log.push(`after ${round}: blender ${(await ana.run("','.join(sorted(o.name for o in bpy.data.objects if o.name.startswith('Same')))")).result} have ${keys(ana.panel.have)} doc ${keys(core.document)} segs ${keys(ana.panel.follower.segments)}`);
+  }
   latency.push(performance.now() - began);
   for (const note of [...(results[0].note ? [results[0].note] : []), ...ana.notes.splice(0)]) {
     const kind = note.replace(/^.*? (was|had|changed)/, "$1").replace(/so this one is .*/, "so this one got another name");
@@ -159,7 +101,14 @@ for (let round = 0; round < Number(rounds); round++) {
     if (core.digest() !== ana.panel.replica.digest()) console.log("round", round, "the replica differs from the host"), bad++;
     const counts = "[len(bpy.data.objects),len(bpy.data.materials),len(bpy.data.collections),sum(len(o.modifiers) for o in bpy.data.objects),sum(len(m.node_tree.nodes) for m in bpy.data.materials if m.node_tree),sum(len(m.materials) for m in bpy.data.meshes),sum(len(o.vertex_groups) for o in bpy.data.objects),[round(v,3) for o in sorted(bpy.data.objects,key=lambda o:o.name) for v in (*o.location,*o.rotation_euler)]]";
     const [a, b] = [JSON.stringify((await run(counts)).result), JSON.stringify((await ana.run(counts)).result)];
-    if (a !== b) console.log("round", round, "\n core  ", a.slice(0, 200), "\n person", b.slice(0, 200)), bad++;
+    if (a !== b) {
+      const at = [...a].findIndex((c, i) => c !== b[i]);
+      console.log("round", round, "\n core  ", a.slice(0, 40), a.slice(Math.max(0, at - 60), at + 60), "\n person", b.slice(0, 40), b.slice(Math.max(0, at - 60), at + 60));
+      bad++;
+      const names = "sorted(o.name for o in bpy.data.objects)";
+      const [x, y] = [(await run(names)).result, (await ana.run(names)).result];
+      console.log("  only in the core:", x.filter((n) => !y.includes(n)), "only in the person's:", y.filter((n) => !x.includes(n)), "in the document:", x.filter((n) => !y.includes(n)).concat(y.filter((n) => !x.includes(n))).map((n) => [n, core.document.has(`OB${n}`)]), "log:", log.slice(-70).join("\n   "));
+    }
     const odd = [...new Set([...core.follower.written.keys(), ...ana.panel.follower.written.keys()])];
     if (process.env.ODD && odd.length) console.log("round", round, "written otherwise:", odd.slice(0, 8).join(" "), odd.length, JSON.stringify(fieldsApart(odd)));
   }

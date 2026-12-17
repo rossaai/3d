@@ -134,6 +134,7 @@ export class LiveCore {
     this.work = Promise.resolve();
     this.saved = null;
     this.idle = null;
+    this.asked = 0;
     if (hosted) this.rest();
   }
 
@@ -424,7 +425,12 @@ export class LiveCore {
     if (method === "engine.execute" && (params.command === "jobs.list" || params.command === "jobs.cancel")) return JSON.stringify(params.command === "jobs.list" ? [] : null);
     if (method === "engine.execute" && typeof params.copyFrom === "number") return JSON.stringify(this.copyPart(held, params.copyFrom));
     clearTimeout(this.idle);
-    const turn = this.work.then(() => this.ask(held, method, params)).finally(() => this.rest());
+    this.asked++;
+    const turn = this.work
+      .then(() => this.ask(held, method, params))
+      .finally(() => {
+        if (--this.asked === 0) this.rest();
+      });
     this.work = turn.catch(() => {});
     return turn.then((answer) => JSON.stringify(answer ?? null));
   }
