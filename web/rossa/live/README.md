@@ -26,6 +26,15 @@ Each participant has one change on the way at a time (`replica.mjs`). A particip
 the host's log, or gets the document again and sends what was not confirmed with the bytes it was made on. What
 does not fit after the file changed on disk is kept as `<name> (offline copy).web.blend`.
 
+## Viewers
+
+Someone who only watches (a phone, or a person who has not started editing) does not need Blender. A hello with
+`view: true` takes a seat that gets no datablocks: the core's Blender works out the evaluated scene (modifiers,
+geometry nodes, instances) and the core sends each shape once, named by a hash of its triangles, then for each change
+only the objects whose matrix, colours or shape changed (`view` messages). Blender's own depsgraph says which shapes
+changed, so a move costs a few hundred bytes. `view.mjs` draws it with WebGL 2. While anyone watches, the core's
+Blender stays.
+
 ## Files
 
 | | |
@@ -35,6 +44,7 @@ does not fit after the file changed on disk is kept as `<name> (offline copy).we
 | `core.js` | The host's core (`LiveCore`). People's changes are ordered here without Blender; Blender (`engine.mjs`, `core.py`) is where agents' Python runs, and it goes after a few minutes nobody used it. |
 | `panel.mjs`, `page.mjs`, `panel.py` | The page's side: writes after each undo step, holds others' changes while a tool runs or a button is held (in edit mode only for the edited object), shows others' selection and pointer. |
 | `live.py`, `side.mjs` | What both Blenders run: writing, taking in, and how JavaScript asks Python. |
+| `view.mjs` | A viewer without Blender: shapes and matrices from the core, drawn with WebGL 2. |
 | `testpanel.mjs` | A participant without Blender for ROSSA's stress and chaos harnesses. |
 | `stamp.mjs` | Run when the release is built: `dna.bin` and `build.json`, which a panel of another build is refused by. |
 
@@ -51,6 +61,7 @@ With a release folder `R` that has `core/` and `assets.tar`:
 node test/pair.mjs   R/core file.blend 30 1   # a core and a person's Blender edit at random and at once
 node test/cases.mjs  R/core file.blend        # what must come out of each pair of simultaneous edits
 node test/bytes.mjs  R/core file.blend        # the test client's edits, read back by Blender
+node test/view.mjs   R/core file.blend 10     # what a viewer gets, and how soon, for an agent's and a person's edits
 ```
 
 ## Limits

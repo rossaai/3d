@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The host's Blender: no window, and only agents work in it. Runs inside `blender -b --python` until it ends."""
 import json
+import math
 import os
 import re
 import sys
@@ -261,7 +262,135 @@ def command(request):
     return {'answer': result, 'out': live.write()}
 
 
-live.handlers.update(open=opened, run=ran, inspect=inspect, command=command)
+# ---- What a viewer draws (view.mjs) ----------------------------------------------------------------------------
+# Watching takes the evaluated meshes, not the file: modifiers, geometry nodes and instances are worked out here once.
+# A mesh goes by a hash of what it holds, so a viewer downloads each shape once; after that a move is only matrices.
+VIEW = {'shapes': {}, 'updated': set(), 'hooked': False}
+SHOWN = ('MESH', 'CURVE', 'SURFACE', 'FONT', 'META')
+
+
+def noticed(scene, depsgraph):
+    for update in depsgraph.updates:
+        if update.is_updated_geometry:
+            VIEW['updated'].add(getattr(update.id, 'name', ''))
+
+
+def colour(material):
+    if material is None:
+        return [0.8, 0.8, 0.8, 1.0]
+    tree = material.node_tree if material.use_nodes else None
+    for node in (tree.nodes if tree else ()):
+        if node.type == 'BSDF_PRINCIPLED':
+            base = node.inputs.get('Base Color')
+            if base is not None and not base.is_linked:
+                alpha = node.inputs.get('Alpha')
+                value = list(base.default_value)
+                value[3] = alpha.default_value if alpha is not None and not alpha.is_linked else 1.0
+                return [round(v, 4) for v in value]
+    return [round(v, 4) for v in material.diffuse_color]
+
+
+def shape(ob, folder):
+    """The evaluated mesh of `ob` as a file named by its hash; None when it has no faces."""
+    import hashlib
+    import numpy as np
+    me = ob.to_mesh()
+    try:
+        tris = me.loop_triangles
+        count = len(tris)
+        if count == 0:
+            return None
+        corners = np.empty(count * 3, np.int32)
+        tris.foreach_get('loops', corners)
+        slots = np.empty(count, np.int32)
+        tris.foreach_get('material_index', slots)
+        order = np.argsort(slots, kind='stable')
+        corners = corners.reshape(-1, 3)[order].ravel()
+        slots = slots[order]
+        verts = np.empty(len(me.loops), np.int32)
+        me.loops.foreach_get('vertex_index', verts)
+        points = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get('co', points)
+        normals = np.empty(len(me.loops) * 3, np.float32)
+        me.corner_normals.foreach_get('vector', normals)
+        # One vertex for each point and normal pair: sharp edges stay sharp, smooth faces share their vertices.
+        at = verts[corners].astype(np.int64)
+        quantized = np.clip(np.round(normals.reshape(-1, 3)[corners] * 127), -127, 127).astype(np.int8)
+        packed = quantized.view(np.uint8).astype(np.int64)
+        keys = (at << 24) | (packed[:, 0] << 16) | (packed[:, 1] << 8) | packed[:, 2]
+        unique, first, index = np.unique(keys, return_index=True, return_inverse=True)
+        position = points.reshape(-1, 3)[at[first]]
+        normal = np.zeros((len(unique), 4), np.int8)
+        normal[:, :3] = quantized[first]
+        index = index.astype(np.uint16 if len(unique) < 65536 else np.uint32)
+        used, starts, counts = np.unique(slots, return_index=True, return_counts=True)
+        groups = [[int(s), int(a) * 3, int(c) * 3] for s, a, c in zip(used, starts, counts)]
+        body = position.tobytes() + normal.tobytes() + index.tobytes()
+        name = hashlib.blake2b(body + json.dumps(groups).encode(), digest_size=12).hexdigest()
+        path = folder + name
+        if not os.path.exists(path):
+            with open(path, 'wb') as f:
+                f.write(body)
+        lo, hi = position.min(axis=0), position.max(axis=0)
+        return {'g': name, 'v': len(unique), 'i': len(index), 'groups': groups, 'box': [round(float(x), 5) for x in (*lo, *hi)]}
+    finally:
+        ob.to_mesh_clear()
+
+
+def view(request):
+    """Every object a viewer draws: its shape's hash, its matrix and its colours. Shapes not seen before are files in
+    `/tmp/rossa/view/`, which the core reads once. `changed` names datablocks others changed since the last view."""
+    if not VIEW['hooked']:
+        bpy.app.handlers.depsgraph_update_post.append(noticed)
+        VIEW['hooked'] = True
+    folder = '/tmp/rossa/view/'
+    os.makedirs(folder, exist_ok=True)
+    changed = request.get('changed')
+    graph = bpy.context.evaluated_depsgraph_get()
+    graph.update()
+    stale = set(VIEW['updated'])
+    VIEW['updated'].clear()
+    if changed is None:
+        VIEW['shapes'].clear()
+    else:
+        # An object's own datablock changes when it only moves; Blender's update says when its shape changed.
+        stale.update(key[2:] for key in changed if not key.startswith('OB'))
+    shapes, nodes, made = VIEW['shapes'], [], {}
+    for inst in graph.object_instances:
+        ob = inst.object
+        if ob.type not in SHOWN or not inst.show_self:
+            continue
+        original = ob.original
+        data = ob.data.original.name if ob.data is not None and ob.data.original is not None else ''
+        key = original.name + '\0' + data
+        if key not in made:
+            if key in shapes and original.name not in stale and data not in stale:
+                made[key] = shapes[key]
+            else:
+                made[key] = shape(ob, folder)
+        found = made[key]
+        if found is None:
+            continue
+        name = original.name
+        if inst.is_instance:
+            name = (inst.parent.original.name if inst.parent else '') + '/' + name + '/' + '.'.join(map(str, inst.persistent_id))
+        matrix = [round(v, 6) for column in inst.matrix_world.transposed() for v in column]
+        nodes.append({'n': name, 'g': found['g'], 'm': matrix, 'c': [colour(slot.material) for slot in ob.material_slots] or [colour(None)]})
+    VIEW['shapes'] = {key: value for key, value in made.items() if value is not None}
+    meshes = {value['g']: value for value in VIEW['shapes'].values()}
+    scene = bpy.context.scene
+    back = list(scene.world.color) if scene.world is not None else [0.05, 0.05, 0.05]
+    camera = None
+    if scene.camera is not None and scene.camera.type == 'CAMERA':
+        r = scene.render
+        aspect = (r.resolution_x * r.pixel_aspect_x) / max(1, r.resolution_y * r.pixel_aspect_y)
+        data = scene.camera.data
+        tall = 2 * math.atan(math.tan(data.angle / 2) / aspect) if data.sensor_fit != 'VERTICAL' and aspect >= 1 else data.angle
+        camera = {'m': [round(v, 6) for column in scene.camera.matrix_world.transposed() for v in column], 'fov': round(tall, 5)}
+    return {'answer': {'nodes': nodes, 'meshes': list(meshes.values()), 'back': [round(v, 4) for v in back[:3]], 'camera': camera}}
+
+
+live.handlers.update(open=opened, run=ran, inspect=inspect, command=command, view=view)
 bpy.context.preferences.filepaths.file_preview_type = 'NONE'
 bpy.context.preferences.filepaths.save_version = 0
 for folder in (live.IN, '/work', '/tmp/rossa/rendered'):
