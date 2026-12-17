@@ -4,7 +4,8 @@
 import { checkSegment, concat, decodeDelta, encodeDelta, same } from "./blend.mjs";
 
 const FRAME = 512 * 1024;
-const WORTH_PACKING = 1024;
+// Below this, starting a compressor costs more time than the bytes it saves.
+const WORTH_PACKING = 32 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 

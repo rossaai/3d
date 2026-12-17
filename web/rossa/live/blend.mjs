@@ -254,6 +254,21 @@ export class Format {
     return out;
   }
 
+  /** What tells an item of this struct from its neighbours: its name fields, its pointers, its array index. */
+  keyLeaves(index) {
+    let known = this.keyCache?.get(index);
+    if (known === undefined) {
+      const leaves = this.leaves(index);
+      known = {
+        names: ["identifier", "name", "idname"].flatMap((want) => leaves.filter((each) => each.name === want && (each.chars || want === "identifier")).slice(0, 1)),
+        pointers: leaves.slice(2).filter((leaf) => leaf.pointer),
+        index: leaves.find((each) => each.name === "array_index"),
+      };
+      (this.keyCache ??= new Map()).set(index, known);
+    }
+    return known;
+  }
+
   pointers(index) {
     let known = this.pointerCache.get(index);
     if (known === undefined) {
@@ -693,17 +708,14 @@ class Graph {
   keyOf(i, deep = true) {
     const { struct, at } = this.blocks[i];
     if (struct === 0) return null;
-    const leaves = this.format.leaves(struct);
-    for (const want of ["identifier", "name", "idname"]) {
-      const leaf = leaves.find((each) => each.name === want && (each.chars || want === "identifier"));
-      if (!leaf) continue;
+    const { names, pointers, index } = this.format.keyLeaves(struct);
+    for (const leaf of names) {
       const value = leaf.chars ? textAt(this.bytes, at + HEAD + leaf.at, leaf.size) : String(this.view.getInt32(at + HEAD + leaf.at, true));
       if (value !== "") return `${struct}:${value}`;
     }
     if (!deep) return null;
     const parts = [];
-    for (const leaf of leaves.slice(2)) {
-      if (!leaf.pointer) continue;
+    for (const leaf of pointers) {
       const value = this.word(at + HEAD + leaf.at);
       const inner = this.to(value);
       if (value === 0) continue;
@@ -711,7 +723,6 @@ class Graph {
       else if (this.blocks[inner].struct > 0) parts.push(this.keyOf(inner, false) ?? "");
       else if (leaf.name === "*rna_path") parts.push(textAt(this.bytes, this.blocks[inner].at + HEAD, 4096));
     }
-    const index = leaves.find((each) => each.name === "array_index");
     if (index) parts.push(this.view.getInt32(at + HEAD + index.at, true));
     return `${struct}:${parts.join("|")}`;
   }

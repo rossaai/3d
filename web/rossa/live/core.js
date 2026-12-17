@@ -6,8 +6,8 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync, constants } from "node:zlib";
 
-import { digestOf, forDesktop, documentOf, Follower, Format, orderChange, objectsOf, planTake, readFile, same, shellOf, writeFile } from "./blend.mjs";
-import { testPanel } from "./testpanel.mjs";
+import { digestOf, forDesktop, documentOf, Follower, Format, orderChange, planTake, readFile, same, shellOf, writeFile } from "./blend.mjs";
+import { testEdit, testPanel } from "./testpanel.mjs";
 import { applyChange, framesOf, Joiner, pack, readEntry, unpack, worthPacking, writeChange, writeEntry } from "./wire.mjs";
 import { Engine } from "./engine.mjs";
 
@@ -419,7 +419,7 @@ export class LiveCore {
     const params = JSON.parse(text);
     if (method === "ui.inspect") throw new Error("This document has no window to inspect. document.inspect lists its objects, and python.run reads anything else.");
     // A core that only reads a file, as the harnesses' do, starts no Blender for it.
-    if (!hosted && method === "document.inspect") return JSON.stringify({ objects: objectsOf(format, this.document) });
+    if (!hosted && method !== "python.run" && method !== "ui.screenshot") return JSON.stringify(this.testRequest(held, method, params));
     if (method === "engine.commands") return JSON.stringify(commands);
     // Renders are one answer here, so there is never a job to follow or stop.
     if (method === "engine.execute" && (params.command === "jobs.list" || params.command === "jobs.cancel")) return JSON.stringify(params.command === "jobs.list" ? [] : null);
@@ -456,6 +456,16 @@ export class LiveCore {
     this.tellPresence(held);
     const answer = exportsOf(engine, reply.answer);
     return notes.length > 0 ? { ...answer, note: `${notes.join(". ")}.` } : answer;
+  }
+
+  /** The harnesses' own commands, on the datablocks: a core that only reads a file starts no Blender. */
+  testRequest(held, method, params) {
+    const { command, params: own } = method === "engine.execute" ? params : { command: method, params };
+    if (method === "rossa.executeAll") return { results: params.commands.map((step) => this.testRequest(held, "engine.execute", step)) };
+    return testEdit(format, (key) => this.document.get(key), this.document, command, own ?? {}, (entries) => {
+      const changed = entries.map((entry) => ({ entry, base: this.document.get(entry.key)?.bytes }));
+      this.commit(held, 0, orderChange(format, this.document, { changed, removed: [] }), new Map());
+    });
   }
 
   async command(held, engine, method, params) {

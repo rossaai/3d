@@ -7,6 +7,32 @@ import { addressOf, objectsOf, withLinked, withName } from "./blend.mjs";
 import { Replica } from "./replica.mjs";
 import { framesOf, Joiner, worthPacking } from "./wire.mjs";
 
+/**
+ * The test participants' edits, on datablocks: `entry(key)` is what this participant has, `change(entries)` makes
+ * them its own.
+ */
+export const testEdit = (format, entry, document, command, params, change) => {
+  if (command === "object.add") {
+    const scene = [...document.values()].find((each) => each.code === "SC");
+    const like = [...document.values()].find((each) => each.code === "OB");
+    let key = `OB${params.name}`;
+    for (let n = 1; entry(key) !== undefined; n++) key = `OB${params.name}.${String(n).padStart(3, "0")}`;
+    const made = { key, code: "OB", address: addressOf(key), bytes: withName(format, like.bytes, key, params.location, true) };
+    change([made, { ...entry(scene.key), bytes: withLinked(format, entry(scene.key), made.address), seq: undefined }]);
+    return { name: key.slice(2) };
+  }
+  if (command === "object.move") {
+    const key = `OB${params.name}`;
+    const was = entry(key);
+    if (was === undefined) throw new Error(`there is no ${params.name}`);
+    change([{ ...was, bytes: withName(format, was.bytes, key, params.location, false), seq: undefined }]);
+    return { name: params.name };
+  }
+  if (command === "document.inspect") return { objects: objectsOf(format, document) };
+  if (command === "object.get") return objectsOf(format, document).find((each) => each.name === params.name) ?? null;
+  throw new Error(`the test panel has no ${command}`);
+};
+
 export const testPanel = (build) =>
   class LivePanel {
     constructor(link, name) {
@@ -66,36 +92,16 @@ export const testPanel = (build) =>
 
     execute(command, text) {
       if (this.freed) throw new Error("this panel closed");
-      const params = JSON.parse(text);
       const { replica } = this;
-      const { format } = replica.shell;
-      const change = (entries) => {
+      const answer = testEdit(replica.shell.format, (key) => this.entry(key), replica.document, command, JSON.parse(text), (entries) => {
         const bases = new Map();
         for (const entry of entries) {
           const base = this.entry(entry.key);
           if (base !== undefined) bases.set(entry.key, base);
         }
         replica.change(entries, bases, []);
-      };
-      if (command === "object.add") {
-        const scene = [...replica.document.values()].find((entry) => entry.code === "SC");
-        const like = [...replica.document.values()].find((entry) => entry.code === "OB");
-        let key = `OB${params.name}`;
-        for (let n = 1; this.entry(key) !== undefined; n++) key = `OB${params.name}.${String(n).padStart(3, "0")}`;
-        const made = { key, code: "OB", address: addressOf(key), bytes: withName(format, like.bytes, key, params.location, true) };
-        change([made, { ...this.entry(scene.key), bytes: withLinked(format, this.entry(scene.key), made.address), seq: undefined }]);
-        return JSON.stringify({ name: key.slice(2) });
-      }
-      if (command === "object.move") {
-        const key = `OB${params.name}`;
-        const was = this.entry(key);
-        if (was === undefined) throw new Error(`there is no ${params.name}`);
-        change([{ ...was, bytes: withName(format, was.bytes, key, params.location, false), seq: undefined }]);
-        return JSON.stringify({ name: params.name });
-      }
-      if (command === "document.inspect") return JSON.stringify({ objects: objectsOf(format, replica.document) });
-      if (command === "object.get") return JSON.stringify(objectsOf(format, replica.document).find((each) => each.name === params.name) ?? null);
-      throw new Error(`the test panel has no ${command}`);
+      });
+      return JSON.stringify(answer);
     }
 
     free() {
