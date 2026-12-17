@@ -135,12 +135,19 @@ export class LiveCore {
     this.saved = null;
     this.idle = null;
     this.asked = 0;
+    /** What viewers draw (view.mjs): the shapes they may need, by hash, and datablocks changed since the last look. */
+    this.shapes = new Map();
+    this.unseen = new Set();
+    this.looking = null;
+    this.lastView = null;
     if (hosted) this.rest();
   }
 
   rest() {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => {
+      // A viewer draws what this Blender works out, so it stays while anyone watches.
+      if (this.viewers().length > 0) return this.rest();
       (this.engine ?? spare)?.stop();
       this.engine = spare = this.have = null;
       this.behind.clear();
@@ -204,6 +211,7 @@ export class LiveCore {
     const held = this.seats.get(seat);
     if (held === undefined) return;
     this.seats.delete(seat);
+    if (held.view) return;
     this.tellOthers(seat, pack({ t: "left", who: held.who }));
   }
 
@@ -218,7 +226,7 @@ export class LiveCore {
   tellOthers(seat, body) {
     const frames = encode(body);
     for (const other of this.seats.values()) {
-      if (other.seat === seat || other.agent || other.client === null) continue;
+      if (other.seat === seat || other.agent || other.view || other.client === null) continue;
       for (const frame of frames) this.out.push(other.seat, frame);
     }
   }
@@ -239,6 +247,7 @@ export class LiveCore {
     const message = unpack(decode(whole));
     const { head } = message;
     if (held.client === null && head.t !== "hello") throw new Error("a connection starts with its hello");
+    if (held.view) return;
     switch (head.t) {
       case "hello":
         this.hello(held, head);
@@ -261,6 +270,7 @@ export class LiveCore {
       this.send(held.seat, pack({ t: "refused", reason }));
     };
     if (head.token !== this.token) return refuse("This panel has no invitation to the live document.");
+    if (head.view === true) return this.watch(held);
     if (head.build !== build) {
       return refuse("This 3D editor is another version than the one that holds the file. Close the file and open it again to get the new one.");
     }
@@ -274,7 +284,7 @@ export class LiveCore {
     held.client = head.client;
     held.name = typeof head.name === "string" && head.name ? head.name.slice(0, 64) : `Person ${client.n}`;
     held.color = COLORS[(client.n - 1) % COLORS.length];
-    const peers = [...this.seats.values()].filter((other) => other !== held && other.client !== null).map((other) => this.presenceOf(other));
+    const peers = [...this.seats.values()].filter((other) => other !== held && !other.view && other.client !== null).map((other) => this.presenceOf(other));
     const welcome = { t: "welcome", session: this.session, last: client.last, who: held.who, peers };
     const first = this.log[0]?.seq ?? this.order + 1;
     if (head.session === this.session && head.seq >= first - 1 && head.seq <= this.order) {
@@ -328,7 +338,7 @@ export class LiveCore {
     this.logged += everyone.length;
     while (this.logged > KEPT_BYTES && this.log.length > 1) this.logged -= this.log.shift().frames.reduce((sum, frame) => sum + frame.length, 0);
     for (const other of this.seats.values()) {
-      if (other === held || other.agent || other.client === null) continue;
+      if (other === held || other.agent || other.view || other.client === null) continue;
       for (const frame of frames) this.out.push(other.seat, frame);
     }
     if (!held.agent) {
@@ -344,6 +354,86 @@ export class LiveCore {
     for (const [key, entry] of puts) this.document.set(key, { ...entry, seq });
     for (const key of gone) this.document.delete(key);
     if (this.have !== null) for (const key of [...puts.keys(), ...gone, ...sent.keys()]) this.behind.add(key);
+    for (const key of [...puts.keys(), ...gone]) this.unseen.add(key);
+    this.look();
+  }
+
+  // ---- Viewers ---------------------------------------------------------------------------------------------------
+
+  viewers() {
+    return [...this.seats.values()].filter((held) => held.view && held.client !== null);
+  }
+
+  /** A seat that only watches: it gets shapes and matrices, never datablocks, and changes nothing. */
+  watch(held) {
+    held.view = true;
+    held.client = `view-${this.session}-${held.seat}`;
+    held.has = new Set();
+    held.nodes = new Map();
+    this.send(held.seat, pack({ t: "welcome", view: true, session: this.session, seq: this.order }));
+    this.look();
+  }
+
+  /** Works out what viewers see once the changes before it are in the core's Blender, then tells each what it lacks. */
+  look() {
+    if (this.looking !== null || this.viewers().length === 0) return;
+    this.looking = this.work
+      .then(async () => {
+        while (this.unseen.size > 0 || this.viewers().some((held) => held.seq === undefined)) {
+          const seq = this.order;
+          // Someone joining while nothing changed sees what the others see.
+          if (this.unseen.size === 0 && this.lastView?.seq === seq && this.engine === this.lastView.engine) {
+            this.showing(this.engine, this.lastView.answer, seq, 0);
+            continue;
+          }
+          const changed = this.unseen.size > 0 && this.have !== null ? [...this.unseen] : null;
+          this.unseen.clear();
+          const engine = await this.caughtUp();
+          const began = performance.now();
+          const { answer } = await engine.side.ask({ op: "view", changed });
+          this.lastView = { seq, engine, answer };
+          this.showing(engine, answer, seq, performance.now() - began);
+        }
+      })
+      .catch((error) => {
+        for (const held of this.viewers()) this.send(held.seat, pack({ t: "told", text: `The view could not be worked out: ${String(error?.message ?? error).trim().split("\n").at(-1)}` }));
+      })
+      .finally(() => {
+        this.looking = null;
+        globalThis.rossaWake?.();
+      });
+    this.work = this.looking;
+  }
+
+  showing(engine, { nodes, meshes, back }, seq, ms) {
+    const known = new Map(meshes.map((mesh) => [mesh.g, mesh]));
+    for (const mesh of meshes) {
+      const path = `/tmp/rossa/view/${mesh.g}`;
+      // A shape worked out again with the same hash is written again; the copy here is the same bytes.
+      if (!this.shapes.has(mesh.g)) this.shapes.set(mesh.g, { ...mesh, bytes: new Uint8Array(engine.side.readOnce(path)) });
+      else
+        try {
+          engine.side.module.FS.unlink(path);
+        } catch {}
+    }
+    for (const g of this.shapes.keys()) if (!known.has(g)) this.shapes.delete(g);
+    for (const held of this.viewers()) {
+      const first = held.seq === undefined;
+      const now = new Map(nodes.map((node) => [node.n, node]));
+      const put = nodes.filter((node) => {
+        const was = held.nodes.get(node.n);
+        return was === undefined || was.g !== node.g || !sameList(was.m, node.m) || JSON.stringify(was.c) !== JSON.stringify(node.c);
+      });
+      const gone = [...held.nodes.keys()].filter((name) => !now.has(name));
+      const shapes = [...new Set(put.map((node) => node.g))].filter((g) => !held.has.has(g)).map((g) => this.shapes.get(g));
+      held.nodes = now;
+      held.seq = seq;
+      for (const shape of shapes) held.has.add(shape.g);
+      for (const g of held.has) if (!known.has(g)) held.has.delete(g);
+      if (!first && put.length + gone.length === 0) continue;
+      const head = { t: "view", seq, first, back, put, gone, shapes: shapes.map(({ bytes, ...rest }) => rest), ms: Math.round(ms) };
+      this.send(held.seat, pack(head, shapes.map((shape) => shape.bytes)));
+    }
   }
 
   keepVersion(entry) {
@@ -544,6 +634,7 @@ export class LiveCore {
   }
 }
 
+const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 const ANSWERS = "Blender answers python.run {code}, document.inspect, ui.screenshot, engine.commands, add and save, and the commands engine.commands lists.";
 const fileName = (name) => name.replace(/[^A-Za-z0-9._-]/g, "_");
 export const LivePanel = testPanel(build);
