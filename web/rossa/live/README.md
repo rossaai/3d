@@ -37,6 +37,21 @@ only the objects whose matrix, colours or shape changed (`view` messages). Blend
 changed, so a move costs a few hundred bytes. `view.mjs` draws it with WebGL 2. While anyone watches, the core's
 Blender stays.
 
+## Characters and add-ons
+
+`core.py` hands `character.*`, `groom.*`, `wardrobe.*`, `performance.*` and `qc.*` to `rossa_character.command(op, params)`,
+as it hands `solid.*` to `rossa_solid`. The module is the add-on `scripts/addons_core/rossa_character/`, and its work is
+all in `engine.py`. A module of that name that the host adds (`python` in `initSync`) comes first and replaces it whole.
+Every command still has to be in the host's `commands`. An object that carries the custom property `rossa_character` is a
+character: `document.inspect` then gives its rigs, shape keys and actions.
+
+`addon.list`, `addon.enable` and `addon.disable` (`rossa_addons.py`) are the only way an add-on of the project starts.
+Opening a document runs no Python in it or beside it. `addon.enable {"path"}` takes a `.py` file or a folder inside `/work`,
+with links followed, whose name is no module of the editor, of Blender or of Python. It is not a sandbox: an enabled
+add-on can do what `python.run` can, so a host that lists these commands asks the person before `addon.enable` with a
+`path`. An add-on is enabled in the core's Blender only, not in people's panels, and only until that Blender is let go
+after a few idle minutes.
+
 ## Files
 
 | | |
@@ -46,6 +61,7 @@ Blender stays.
 | `core.js` | The host's core (`LiveCore`). People's changes are ordered here without Blender; Blender (`engine.mjs`, `core.py`) is where agents' Python runs, and it goes after a few minutes nobody used it. |
 | `panel.mjs`, `page.mjs`, `panel.py` | The page's side: writes after each undo step, holds others' changes while a tool runs or a button is held (in edit mode only for the edited object), shows others' selection and pointer. |
 | `live.py`, `side.mjs` | What both Blenders run: writing, taking in, and how JavaScript asks Python. |
+| `rossa_addons.py` | `addon.list`, `addon.enable` and `addon.disable` in the core's Blender. |
 | `view.mjs` | A viewer without Blender: shapes and matrices from the core, drawn with WebGL 2. |
 | `testpanel.mjs` | A participant without Blender for ROSSA's stress and chaos harnesses. |
 | `stamp.mjs` | Run when the release is built: `dna.bin` and `build.json`, which a panel of another build is refused by. |
@@ -64,6 +80,8 @@ node test/pair.mjs   R/core file.blend 30 1   # a core and a person's Blender ed
 node test/cases.mjs  R/core file.blend        # what must come out of each pair of simultaneous edits
 node test/bytes.mjs  R/core file.blend        # the test client's edits, read back by Blender
 node test/view.mjs   R/core file.blend 10     # what a viewer gets, and how soon, for an agent's and a person's edits
+node test/character.mjs R/core file.blend     # where characters' commands go, which add-ons may load, and that opening runs nothing
+node test/subdivide.mjs R/core                # that the build has OpenSubdiv: without it subdivision does nothing and nothing fails
 node test/members.mjs R/core                  # what a scene or collection holds after two people change it at once, and how long
 ```
 

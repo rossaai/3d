@@ -42,8 +42,9 @@ cp -r "$BLENDER_SRC/release/datafiles" "$STAGE/5.3/datafiles"
 # it); without it the engine is compiled in but cannot be selected.
 if grep -q "^WITH_CYCLES:BOOL=ON" "$BUILD/CMakeCache.txt" 2>/dev/null; then
   cp -r "$BLENDER_SRC/intern/cycles/blender/addon" "$STAGE/5.3/scripts/addons_core/cycles"
-  find "$STAGE/5.3/scripts/addons_core/cycles" -name '__pycache__' -type d -prune -exec rm -rf {} +
 fi
+# Bytecode a run of the sources on this computer left beside them: precompile.py makes the release's own.
+find "$STAGE/5.3/scripts" -name '__pycache__' -type d -prune -exec rm -rf {} +
 # Python under lib/python3.13 so PYTHONHOME=/opfs/assets resolves the stdlib.
 cp -r "$SYSROOT/lib/python3.13" "$STAGE/lib/python3.13"
 ( cd "$STAGE/lib/python3.13" && rm -rf test tests idlelib lib2to3 turtledemo tkinter \

@@ -3,6 +3,7 @@
 import time
 import traceback
 
+import addon_utils
 import bpy
 import live
 
@@ -223,4 +224,5 @@ def start(work):
     bpy.types.SpaceView3D.draw_handler_add(draw_boxes, (), 'WINDOW', 'POST_VIEW')
     bpy.types.SpaceView3D.draw_handler_add(draw_names, (), 'WINDOW', 'POST_PIXEL')
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'
+    addon_utils.enable('rossa_character', persistent=True)
     bpy.app.timers.register(tick, persistent=True)

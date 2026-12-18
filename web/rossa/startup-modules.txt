@@ -29,6 +29,8 @@
 5.3/scripts/addons_core/pose_library/operators.py
 5.3/scripts/addons_core/pose_library/pose_creation.py
 5.3/scripts/addons_core/pose_library/pose_usage.py
+5.3/scripts/addons_core/rossa_character/__init__.py
+5.3/scripts/addons_core/rossa_character/ui.py
 5.3/scripts/modules/_bl_ui_utils/__init__.py
 5.3/scripts/modules/_bl_ui_utils/layout.py
 5.3/scripts/modules/_bpy_internal/__init__.py
