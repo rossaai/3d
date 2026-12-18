@@ -409,7 +409,9 @@ export const blocksOf = (bytes) => {
 /**
  * A datablock as every participant writes it: what belongs to one person cleared (what is selected and active, the
  * mode), and its own addresses numbered from the datablock's in the order they appear, since meshes number some of
- * theirs one apart from save to save.
+ * theirs one apart from save to save. A datablock's address is a multiple of 16, as Blender gives each, and its own
+ * blocks are 8 past one (`address + 16 * i - 8`), so an address in it never reads as both a datablock and one of
+ * its own blocks.
  */
 export const canonical = (format, segment, ids) => {
   const { at } = format;
@@ -492,7 +494,7 @@ const visitPointers = (format, view, block, known, visit) => {
 const renumber = (format, bytes, blocks, address, ids, keep = false) => {
   const view = viewOf(bytes);
   const map = new Map();
-  let next = address;
+  let next = (address - 8) >>> 0;
   for (const block of blocks) {
     if (block.at === 0 || map.has(block.address)) continue;
     next = (next + 16) >>> 0;
@@ -900,8 +902,8 @@ const mergeWhole = (format, base, first, later, address, ids) => {
   // The result starts as the later change's blocks; each has a body of its own once something is written in it.
   const out = L.blocks.map((block, i) => ({ address: block.address, struct: block.struct, count: block.count, head: L.bytes.subarray(block.at, block.at + HEAD), body: L.body(i), own: false }));
   const fresh = new Map();
-  let spare = address;
-  const used = new Set([...L.index.keys(), ...ids]);
+  let spare = (address - 8) >>> 0;
+  const used = new Set(L.index.keys());
   const newAddress = () => {
     do spare = (spare + 16) >>> 0;
     while (used.has(spare) || spare === 0);
@@ -1252,12 +1254,16 @@ const splitMembers = (format, bytes, address, ids) => {
     structs[i] = view.getUint32(at + 12, true);
     at += lengths[i];
   }
-  // A canonical datablock numbers its blocks 16 apart from its own address; anything else is looked up.
+  // A canonical datablock numbers its blocks 16 apart, 8 past its own address: no other address is one of them.
+  let canon = true;
+  for (let i = 1; i < total && canon; i++) canon = addresses[i] === ((addresses[0] + 16 * i - 8) >>> 0);
   let index = null;
   const blockAt = (value) => {
     if (value === 0) return -1;
-    const k = ((value - addresses[0]) >>> 0) / 16;
+    if (value === addresses[0]) return 0;
+    const k = ((value - addresses[0] + 8) >>> 0) / 16;
     if (k > 0 && k < total && addresses[k] === value) return k;
+    if (canon) return -1;
     if (index === null) {
       index = new Map();
       for (let i = total - 1; i >= 0; i--) index.set(addresses[i], i);
@@ -1360,7 +1366,7 @@ const EMPTY = { items: [], keys: [] };
  * the datablock block by block, so the cost goes with what was added and removed, not with how much it holds. The
  * result is what `mergeWhole` gives. Null where that is not the case.
  */
-const mergeMembers = (format, base, first, later, address, ids) => {
+export const mergeMembers = (format, base, first, later, address, ids) => {
   const code = codeOf(viewOf(base).getUint32(0, true));
   if (code !== "GR" && code !== "SC") return null;
   const B = splitMembers(format, base, address, ids);
@@ -1476,10 +1482,10 @@ const mergeMembers = (format, base, first, later, address, ids) => {
   }
   const bytes = concat(parts);
   const view = viewOf(bytes);
-  let spare = address;
+  let spare = (address - 8) >>> 0;
   for (const at of placeOfF.values()) {
     do spare = (spare + 16) >>> 0;
-    while (ids.has(spare) || L.blockAt(spare) >= 0 || spare === 0);
+    while (L.blockAt(spare) >= 0);
     view.setUint32(at + 8, spare, true);
   }
   for (const [l, at, value] of patches) bytes.set(value, placeOfL[l] + HEAD + at);
