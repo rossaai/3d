@@ -16,6 +16,7 @@ ROLES = (('hair', 'hair'), ('brow', 'brows'), ('lash', 'lashes'), ('eye_l', 'eye
 TONGUE = ['tongue_%02d' % i for i in range(1, 5)]
 CREASES = ('rossa_wrinkle_brow_raise', 'rossa_wrinkle_brow_down', 'rossa_wrinkle_smile')
 SOURCE = ('anny_', 'face_id_')
+BARE = solver.ARMS + ('neck', 'head', 'jaw', 'eye_')  # what stands beside a garment and never under it
 SWAY = .01  # metres a hair's tip moves for one unit of its sway key
 LICENSES = {'rossa-human-base': ['Anny, Apache-2.0', 'MakeHuman measure shapes, CC0-1.0', 'ICT-FaceKit, MIT', 'MHR pose correctives, Apache-2.0', 'ROSSA textures and topology, ROSSA'],
             'rossa-stylized-base': ['rossa-character pack, the licence in its README']}
@@ -98,6 +99,32 @@ def key_moves(ob, prefixes):
     if not blocks: return {}
     base = read(blocks[0].points, 'co', wide=3).astype(float)
     return {k.name: read(k.points, 'co', wide=3) - base for k in blocks[1:] if k.name.startswith(prefixes)}
+
+
+def through(C, T, S, N, free, least=0.0):
+    """Where skin S comes through cloth (C, T, wound to face out), or nearer under it than `least`: (which skin, which triangle,
+    how far out, [(place on the cloth, its normal)]). Skin counts when it faces the way the cloth does."""
+    tree = BVHTree.FromPolygons([Vector(p) for p in C], T.tolist())
+    which, face, out, at = [], [], [], []
+    _, one = np.unique(np.round(C * 1e5), axis=0, return_inverse=True)
+    sides = np.sort(one.ravel()[np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])], 1)
+    _, back, count = np.unique(sides, axis=0, return_inverse=True, return_counts=True)
+    edge = (count[back.ravel()] == 1).reshape(3, -1).T  # which sides of each triangle end the cloth
+
+    def beside(q, f):
+        """Whether the nearest cloth is its hem or its collar's edge. Skin there goes on past the cloth and is not through it."""
+        for k in np.flatnonzero(edge[f]):
+            a, b = C[T[f, k]], C[T[f, (k + 1) % 3]]
+            t = np.clip((q - a) @ (b - a) / max((b - a) @ (b - a), 1e-12), 0, 1)
+            if np.linalg.norm(a + t * (b - a) - q) < 5e-4: return True
+        return False
+    for i in np.flatnonzero(free & (S > C.min(0) - .02).all(1) & (S < C.max(0) + .02).all(1)):
+        q, m, f, far = tree.find_nearest(S[i], .03)
+        if q is None or m.dot(Vector(N[i])) < .3: continue
+        deep = (Vector(S[i]) - q).dot(m)
+        # At the cloth's edge the nearest place lies to the side, and skin there is only beside the cloth.
+        if deep > -least and (far < least or deep > .8 * far) and abs(deep) > .5 * far and (deep > 1e-5 or least) and not beside(np.array(q), f): which.append(i); face.append(f); out.append(deep); at.append((np.array(q), np.array(m)))
+    return np.array(which, int), np.array(face, int), np.array(out, float), at
 
 
 def read_weights(ob, most=4):
@@ -205,13 +232,12 @@ def new_material(name, **values):
     return m
 
 
-def cards_material(name, image, rough=.42, sheen=0):
+def cards_material(name, image, rough=.55):
     """Hair: the picture's alpha reaches the shader as it is, so a file says BLEND and never MASK."""
-    m = new_material(name, Roughness=rough, Specular_IOR_Level=.35)
+    m = new_material(name, Roughness=rough, Specular_IOR_Level=.16)
     tree, shade = m.node_tree, principled(m)
     tex = tree.nodes.new('ShaderNodeTexImage'); tex.image = image
     tree.links.new(tex.outputs['Color'], shade.inputs['Base Color']); tree.links.new(tex.outputs['Alpha'], shade.inputs['Alpha'])
-    shade.inputs['Anisotropic'].default_value = .6
     m.surface_render_method = 'BLENDED'
     m.use_backface_culling = False
     return m
@@ -292,6 +318,7 @@ class Character:
         """What is done once, on the base as it came: which model vertex each vertex is, and the rest of every part."""
         for o in self.rig.children:
             P = points(o.data)
+            if o is self.face and self.body is not o: P = self._close_neck(P)
             o.data.attributes.new('rossa_rest', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', P.astype(np.float32).ravel())
         if self.human:
             P = points(self.face.data)
@@ -303,6 +330,27 @@ class Character:
         self.rig['rossa_joints'] = json.dumps(J)
         mouth = self.parts('tongue')
         if mouth and 'tongue_01' not in J: self._tongue(mouth[0], J)
+
+    def _close_neck(self, P):
+        """The stylized base's head ends up to 18 mm off its body. Its lower edge goes on to the body's skin, and the neck above follows."""
+        T = triangles(self.face.data)
+        one = np.unique(np.round(P * 1e5), axis=0, return_inverse=True)[1].ravel()
+        edges = np.sort(np.concatenate([one[T[:, p]] for p in ([0, 1], [1, 2], [2, 0])]), 1)
+        edge, count = np.unique(edges, axis=0, return_counts=True)
+        low = P[:, 2] < np.percentile(P[:, 2], 12)
+        rim = np.flatnonzero(np.isin(one, edge[count == 1]) & low)
+        if not len(rim): return P
+        body = BVHTree.FromPolygons(points(self.body.data).tolist(), triangles(self.body.data).tolist())
+        move = np.zeros((len(rim), 3))
+        for i, v in enumerate(rim):
+            q, n, _, far = body.find_nearest(P[v])
+            if far < .03: move[i] = np.array(q - n * .0008) - P[v]
+        near = np.flatnonzero(low)
+        d = np.linalg.norm(P[near][:, None] - P[rim][None], axis=2)
+        first = d.argmin(1)
+        out = P.copy()
+        out[near] += move[first] * np.exp(-(d.min(1) / .012) ** 2)[:, None]
+        return out
 
     def _tongue(self, tongue, J):
         """Four joints from the root of the tongue to its tip, under the jaw."""
@@ -367,7 +415,9 @@ class Character:
                     for j in np.unique(ix[:, k]):
                         on = np.flatnonzero(ix[:, k] == j)
                         weights.setdefault(ns[j], np.zeros(len(V)))[on + at] += vx[on, k]
-            marks = {n: i + (len(B) if body is not face else 0) for n, i in solver.carry_marks(_human(), F, rest, first.stomion).items()}
+            marks = solver.carry_marks(_human(), F, rest, first.stomion)
+            if 'cheekPuff' not in plain or not len(plain['cheekPuff'][0]): plain = {**plain, 'cheekPuff': facerig.puff(F, triangles(face.data), marks, first.size)}
+            marks = {n: i + (len(B) if body is not face else 0) for n, i in marks.items()}
             solved = solver.solve_warped(solver.Body(V, T, rest, weights, marks), rest, self.dna)
             joints = {n: solver.place(p[None], solved)[0] for n, p in rest.items()}
             rig = facerig.FaceRig(solver.place(F, solved), joints, plain, radius * facerig.eye_size(solved))
@@ -414,12 +464,15 @@ class Character:
         self._jaw(face, rig.jaw_weight[at])
         for o in self.parts('eye_l', 'eye_r', 'upper', 'lower', 'tongue', 'brows', 'lashes'):
             role, P = o['rossa_role'], self._part(o, solved)
+            keep = (SOURCE if self.human else ()) + (('tongueOut',) if role == 'tongue' else ())
+            # The jaw's bone only opens. Its slide to a side is a shape, and what sits on the jaw takes the same one.
+            slide = {n: (np.arange(len(P)), np.tile(rig.jaw_move(n), (len(P), 1)).astype(np.float32)) for n in ('jawLeft', 'jawRight', 'jawForward')} if role in ('lower', 'tongue') else {}
             if role in ('brows', 'lashes'): self._follow(o, P, rig)
             elif role == 'tongue' and not any(n == 'tongueOut' for n in key_moves(o, ('tongueOut',))):
                 # The base's tongueOut moves nothing. The tongue itself goes out: its tip most, over the lower teeth.
                 out = np.clip((P[:, 1].max() - P[:, 1]) / np.ptp(P[:, 1]), 0, 1) ** 1.5
-                set_keys(o, P, {'tongueOut': (np.arange(len(P)), (out[:, None] * np.array([0, -.026, -.003]) * rig.size).astype(np.float32))}, SOURCE if self.human else ())
-            else: set_keys(o, P, {}, (SOURCE + ('tongueOut',) if role == 'tongue' else SOURCE) if self.human else ())
+                set_keys(o, P, {**slide, 'tongueOut': (np.arange(len(P)), (out[:, None] * np.array([0, -.026, -.003]) * rig.size).astype(np.float32))}, tuple(k for k in keep if k != 'tongueOut'))
+            else: set_keys(o, P, slide, keep)
         self._bones(solved, s, J)
         self.rig['rossa_dna'] = D.dumps(self.dna)
         self.rig['rossa_report'] = json.dumps({'body': solved['report'], 'face': solved['face']})
@@ -427,9 +480,10 @@ class Character:
     def _clear_teeth(self, rig, solved):
         """Once for each shape of the face, and before its keys are written."""
         if getattr(rig, 'teeth', None) is not None: return
-        parts = [o for o in self.parts('upper', 'lower') if 'teeth' in o.name.lower()] or self.parts('upper', 'lower')
-        rig.teeth = np.concatenate([self._part(o, solved) for o in parts]) if parts else np.zeros((0, 3))
-        if len(rig.teeth): rig.clear_teeth(self.human.tris if self.human else triangles(self.face.data), rig.teeth)
+        named = [o for o in self.parts('upper', 'lower') if 'teeth' in o.name.lower()] or self.parts('upper', 'lower')
+        upper, lower = (np.concatenate([self._part(o, solved) for o in named if o['rossa_role'] == role] or [np.zeros((0, 3))]) for role in ('upper', 'lower'))
+        rig.teeth = len(upper) + len(lower)
+        if rig.teeth: rig.clear_teeth(self.human.tris if self.human else triangles(self.face.data), upper, lower)
 
     def _part(self, o, solved):
         """Where an eye, a tooth, the tongue, a brow or a lash is on this person."""
@@ -690,6 +744,7 @@ class Character:
                 if 'mouth_bag' in low: shade.inputs['Base Color'].default_value = (.075, .012, .010, 1); shade.inputs['Roughness'].default_value = .42
                 elif 'teeth' in low: shade.inputs['Base Color'].default_value = (.56, .50, .41, 1); shade.inputs['Subsurface Weight'].default_value = .25; shade.inputs['Subsurface Scale'].default_value = .002
                 elif 'gums' in low: shade.inputs['Base Color'].default_value = (.30, .075, .065, 1); shade.inputs['Coat Weight'].default_value = .4
+                elif 'oral' in low: shade.inputs['Base Color'].default_value = (.20, .048, .044, 1); shade.inputs['Coat Weight'].default_value = .4
                 elif 'tongue' in low: shade.inputs['Base Color'].default_value = (.32, .085, .085, 1); shade.inputs['Coat Weight'].default_value = .4
 
     # -- hair
@@ -757,8 +812,21 @@ class Character:
 
     # -- clothes
 
+    def _stub(self):
+        """Which skin is never seen: the stylized body goes on as a stub inside the head's neck. Cloth must not find it."""
+        V, _, T = self.skin()
+        inside = np.zeros(len(V), bool)
+        if self.human or self.body is self.face: return inside
+        n = len(self.body.data.vertices)
+        tree = BVHTree.FromPolygons([Vector(p) for p in V], T[(T >= n).all(1)].tolist())
+        for i in np.flatnonzero(V[:n, 2] > V[n:, 2].min() - .01):
+            q, m, _, _ = tree.find_nearest(V[i], .05)
+            inside[i] = q is not None and (Vector(V[i]) - q).dot(m) < 0
+        return inside
+
     def collider(self):
         V, N, T = self.skin()
+        T = T[~self._stub()[T].any(1)]
         tree = BVHTree.FromPolygons([Vector(p) for p in V], T.tolist())
 
         def collide(P):
@@ -774,7 +842,7 @@ class Character:
         for o in self.parts('garment'):
             if o.get('rossa_garment') == name: bpy.data.objects.remove(o)
         S, _, _ = self.skin()
-        arms = sum((w for n, w in self.skin_weights().items() if n.startswith(solver.ARMS)), np.zeros(len(S)))
+        V = self._clear(V, tris)
         near = [self._tree(S).find_n(p, 3) for p in V]
         idx, d = np.array([[h[1] for h in row] for row in near]), np.array([[h[2] for h in row] for row in near])
         share = 1 / np.maximum(d, 1e-4); share /= share.sum(1, keepdims=True)
@@ -818,6 +886,36 @@ class Character:
             slots = np.asarray(fabric['slots'])
             ob.data.polygons.foreach_set('material_index', np.concatenate([slots, slots, slots[where[0][rim]], slots[where[0][rim]]]).astype(np.int32))
         return ob
+
+    def _bare(self):
+        """(skin at rest, its normals, which of it cloth can lie on). An arm, the neck or the head beside the cloth is not under it."""
+        S, N, _ = self.skin()
+        arms = sum((w for n, w in self.skin_weights().items() if n.startswith(BARE)), np.zeros(len(S)))
+        return S, N, (arms < .2) & ~self._stub()
+
+    def _clear(self, V, tris, least=.0012):
+        """Between two threads the cloth is flat and the skin is round, so cloth whose every thread is clear can still be cut by
+        the skin. Each triangle that the skin comes through, or nearly, moves out with its neighbours."""
+        S, N, free = self._bare()
+        V, collide = np.array(V, float), self.collider()
+        e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), 1), axis=0)
+        count = np.maximum(np.bincount(e.ravel(), minlength=len(V)), 1)
+        for k in range(40):
+            _, face, out, at = through(V, tris, S, N, free, least)
+            if not len(out):  # the triangles are clear. A thread that went in on the way comes out, and then they are read again
+                q, n = skin = collide(V)
+                if (((V - q) * n).sum(1) > 0)[np.linalg.norm(V - q, axis=1) < .03].all(): break
+                V = garment.outside(V, skin, .001)
+                continue
+            far, push = np.zeros(len(V)), np.zeros((len(V), 3))
+            for f, d, (_, m) in zip(face, out + least + 3e-4, at):
+                for i in tris[f]:
+                    if d > far[i]: far[i], push[i] = d, m * d
+            # The neighbours come along, and over a place that stays cut a wider piece of cloth moves.
+            soft = push
+            for _ in range(2 + k // 4): soft = (soft + np.stack([np.bincount(e[:, 0], soft[e[:, 1], x], len(V)) + np.bincount(e[:, 1], soft[e[:, 0], x], len(V)) for x in range(3)], 1) / count[:, None]) / 2
+            V += np.where((np.linalg.norm(soft, axis=1) > far)[:, None], soft, push)
+        return V
 
     def _cloth(self, name, fabric):
         m = new_material('%s_%s' % (self.rig.name, name), Base_Color=(*fabric['color'], 1), Roughness=fabric.get('roughness', .8), Sheen_Weight=.35, Sheen_Roughness=.4)
@@ -886,67 +984,66 @@ class Character:
         n, inner = len(ob.data.vertices), ob['rossa_inner']
         names, idx, val = read_weights(ob)
         bones = [self.rig.pose.bones.get(x) for x in names]
-        own = {g.index for g in self.body.vertex_groups if g.name.startswith(solver.ARMS)}
+        own = {g.index for g in self.body.vertex_groups if g.name.startswith(BARE)}
+        seen = ~self._stub()[:len(self.body.data.vertices)]
         scene, was, widest = bpy.context.scene, bpy.context.scene.frame_current, 0.0
-        for f in frames:
-            scene.frame_set(int(f))
-            for _ in range(3):
-                deps = bpy.context.evaluated_depsgraph_get()
-                a, b = (x.evaluated_get(deps).to_mesh() for x in (ob, self.body))
-                C, S, T, N = points(a), points(b), triangles(a), read(b.vertices, 'normal', wide=3).astype(float)
-                free = np.array([sum(g.weight for g in v.groups if g.group in own) < .2 for v in b.vertices])
-                for x in (ob, self.body): x.evaluated_get(deps).to_mesh_clear()
-                T = T[(T < inner).all(1)][:, ::-1]
-                tree = BVHTree.FromPolygons([Vector(p) for p in C], T.tolist())
-                out = []
-                for i in np.flatnonzero(free & (S > C.min(0) - .02).all(1) & (S < C.max(0) + .02).all(1)):
-                    q, m, _, far = tree.find_nearest(S[i], .03)
-                    if q is None or far < 1e-5: continue
-                    deep = (Vector(S[i]) - q).dot(m)
-                    if deep > .8 * far and m.dot(Vector(N[i])) > .3: out.append((*q, *(np.array(m) * (deep + .003))))
-                if not out: break
-                out = np.array(out)
-                d = np.linalg.norm(C[:inner, None] - out[None, :, :3], axis=2)
-                k = np.argmin(d, 1)
-                push = out[k, 3:] * np.exp(-(d[np.arange(inner), k] / .035) ** 2)[:, None] * 1.15
-                widest = max(widest, float(np.linalg.norm(push, axis=1).max()))
-                turns = np.array([np.eye(3) if x is None else np.array((x.matrix @ x.bone.matrix_local.inverted()).to_3x3()) for x in bones])
-                R = (turns[idx[:inner]] * val[:inner, :, None, None]).sum(1)
-                rest = np.einsum('nji,nj->ni', R, push)
-                move = np.concatenate([rest, rest]).astype(np.float32)
-                blocks = ob.data.shape_keys.key_blocks if ob.data.shape_keys else []
-                for x in blocks: x.points.foreach_set('co', (read(x.points, 'co', wide=3) + move).ravel())
-                write(ob.data, points(ob.data) + move)
+
+        def shift(rest):
+            move = np.concatenate([rest, rest]).astype(np.float32)
+            for x in ob.data.shape_keys.key_blocks if ob.data.shape_keys else []: x.points.foreach_set('co', (read(x.points, 'co', wide=3) + move).ravel())
+            write(ob.data, points(ob.data) + move)
+        for turn in range(5):  # what moves away from one place can go in at another, so the poses and the rest are read again
+            moved = False
+            for f in frames:
+                scene.frame_set(int(f))
+                for _ in range(3):
+                    deps = bpy.context.evaluated_depsgraph_get()
+                    a, b = (x.evaluated_get(deps).to_mesh() for x in (ob, self.body))
+                    C, S, T, N = points(a), points(b), triangles(a), read(b.vertices, 'normal', wide=3).astype(float)
+                    free = seen & np.array([sum(g.weight for g in v.groups if g.group in own) < .2 for v in b.vertices])
+                    for x in (ob, self.body): x.evaluated_get(deps).to_mesh_clear()
+                    T = T[(T < inner).all(1)][:, ::-1]
+                    _, _, deep, at = through(C, T, S, N, free)
+                    out = [(*q, *(m * (d + .003 * (1 + turn)))) for (q, m), d in zip(at, deep)]
+                    if not len(deep) or deep.max() < 3e-4: break
+                    moved = True
+                    out = np.array(out)
+                    d = np.linalg.norm(C[:inner, None] - out[None, :, :3], axis=2)
+                    k = np.argmin(d, 1)
+                    push = out[k, 3:] * np.exp(-(d[np.arange(inner), k] / .035) ** 2)[:, None] * 1.15
+                    widest = max(widest, float(np.linalg.norm(push, axis=1).max()))
+                    turns = np.array([np.eye(3) if x is None else np.array((x.matrix @ x.bone.matrix_local.inverted()).to_3x3()) for x in bones])
+                    R = (turns[idx[:inner]] * val[:inner, :, None, None]).sum(1)
+                    shift(np.einsum('nji,nj->ni', R, push))
+            V, T = points(ob.data)[:inner], triangles(ob.data)
+            if not moved: break
+            if self.poke(ob): shift(self._clear(V, T[(T < inner).all(1)][:, ::-1]) - V)
         scene.frame_set(was)
         return round(widest * 1000, 2)
 
     def poke(self, ob, posed=False):
         """How far the cloth's inner face is inside the skin at its worst, in mm. 0 is clean. Posed reads the current frame."""
         if not posed:
-            P = points(ob.data)[:ob.get('rossa_inner')]
-            q, n = self.collider()(P)
-            deep = ((P - q) * n).sum(1)
+            inner = ob.get('rossa_inner', len(ob.data.vertices))
+            P, T = points(ob.data), triangles(ob.data)
+            q, n = self.collider()(P[:inner])
+            deep = ((P[:inner] - q) * n).sum(1)
             # Across a gap such as the one between the legs the nearest skin can face away. Only what is near can be inside.
-            return round(max(0.0, float(-deep[np.linalg.norm(P - q, axis=1) < .03].min(initial=0)) * 1000), 3)
+            cloth = float(-deep[np.linalg.norm(P[:inner] - q, axis=1) < .03].min(initial=0))
+            T = T[(T < inner).all(1)]
+            return round(max(0.0, cloth, through(P, T[:, ::-1] if len(P) > inner else T, *self._bare())[2].max(initial=0)) * 1000, 3)
         deps = bpy.context.evaluated_depsgraph_get()
         a, b = (x.evaluated_get(deps).to_mesh() for x in (ob, self.body))
         # In a pose, what counts is skin that can be seen on the outer side of the cloth while it faces the same way as the cloth.
         # An arm that hangs beside the cloth is not under it, so arms are not counted.
         C, S, T = points(a), points(b), triangles(a)
-        own = {g.index for g in self.body.vertex_groups if g.name.startswith(solver.ARMS)}
+        own = {g.index for g in self.body.vertex_groups if g.name.startswith(BARE)}
         arms = np.array([sum(g.weight for g in v.groups if g.group in own) for v in b.vertices])
         inner = ob.get('rossa_inner', len(C))
         T = T[(T < inner).all(1)][:, ::-1]
-        tree = BVHTree.FromPolygons([Vector(p) for p in C], T.tolist())
-        N, worst = read(b.vertices, 'normal', wide=3), 0.0
-        box = (S > C.min(0) - .02).all(1) & (S < C.max(0) + .02).all(1)
-        for i in np.flatnonzero(box & (arms < .2)):
-            q, n, _, far = tree.find_nearest(S[i], .03)
-            if q is None or far < 1e-5: continue
-            out = (Vector(S[i]) - q).dot(n)
-            if out > .8 * far and n.dot(Vector(N[i])) > .3: worst = max(worst, out)
+        worst = through(C, T, S, read(b.vertices, 'normal', wide=3).astype(float), (arms < .2) & ~self._stub()[:len(S)])[2].max(initial=0)
         for x in (ob, self.body): x.evaluated_get(deps).to_mesh_clear()
-        return round(worst * 1000, 3)
+        return round(float(worst) * 1000, 3)
 
     # -- keyframes
 

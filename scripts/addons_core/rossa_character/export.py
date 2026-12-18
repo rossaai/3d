@@ -57,10 +57,12 @@ def _copies(char, size, level=None):
             for k in [k for k in new.data.shape_keys.key_blocks if k.name.startswith(S.SOURCE + ('rossa_covered',))]: new.shape_key_remove(k)
             blocks = new.data.shape_keys.key_blocks if new.data.shape_keys else []
             rest = S.read(blocks[0].points, 'co', wide=3) if len(blocks) else None
-            for k in blocks[1:]:  # a move of less than a tenth of a millimetre is not seen, and each costs 14 bytes
+            least = 3e-4 if ob['rossa_role'] in ('brows', 'lashes') else 1.6e-4
+            for k in list(blocks[1:]):  # a move this small is not seen, and each costs 14 bytes
                 co = S.read(k.points, 'co', wide=3)
-                still = np.abs(co - rest).max(1) < 1e-4
-                co[still] = rest[still]
+                far = np.abs(co - rest).max(1)
+                if ob['rossa_role'] in ('brows', 'lashes') and far.max() < 1e-3 and not k.name.startswith(('eye', 'brow')): new.shape_key_remove(k); continue
+                co[far < least] = rest[far < least]
                 k.points.foreach_set('co', co.ravel())
         if hidden:
             g = hidden.index
@@ -69,8 +71,10 @@ def _copies(char, size, level=None):
             bmesh.ops.delete(bm, geom=[v for v in bm.verts if g in v[layer]], context='VERTS')
             bm.to_mesh(new.data); bm.free()
             new.vertex_groups.remove(new.vertex_groups['rossa_covered'])
-        if level:
-            m = new.modifiers.new('Fewer', 'DECIMATE'); m.ratio = min(1, level[1] * (1.8 if ob['rossa_role'] in ('face',) else 1.6 if ob['rossa_role'].startswith('eye') else .45 if ob['rossa_role'] in ('upper', 'lower', 'tongue') else 1))
+        teeth = ob['rossa_role'] == 'upper'  # 9,000 triangles that a lip hides. Blender cannot thin a mesh with shapes, so the lower row stays
+        if level or teeth:
+            m = new.modifiers.new('Fewer', 'DECIMATE')
+            m.ratio = min(1, level[1] * (1.8 if ob['rossa_role'] in ('face',) else 1.6 if ob['rossa_role'].startswith('eye') else .45 if ob['rossa_role'] in ('upper', 'lower', 'tongue') else 1)) if level else .45
             deps = bpy.context.evaluated_depsgraph_get()
             arm = next(m for m in new.modifiers if m.type == 'ARMATURE'); arm.show_viewport = False
             deps.update()
@@ -105,7 +109,7 @@ def _select(rig, made):
 
 
 def _glb(path, animated):
-    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_image_format='JPEG', export_image_quality=86, export_jpeg_quality=86, export_morph=True, export_morph_normal=False,
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_image_format='JPEG', export_image_quality=82, export_jpeg_quality=82, export_morph=True, export_morph_normal=False,
                               export_try_sparse_sk=True, export_animations=animated, export_animation_mode='ACTIONS', export_anim_single_armature=True, export_extras=False, export_def_bones=False, export_cameras=False, export_lights=False,
                               export_vertex_color='NONE', export_attributes=False, export_copyright='', export_optimize_animation_size=True, export_skins=True, export_influence_nb=4)
 
@@ -126,6 +130,7 @@ def write(char, formats=('glb',), name=None, lods=True, texture_size=1024, anima
             path = folder + name + {'glb': '.glb', 'fbx': '.fbx', 'usd': '.usdc', 'blend': '.blend'}[kind]
             if kind == 'glb': _glb(path, animated)
             elif kind == 'fbx': bpy.ops.export_scene.fbx(filepath=path, use_selection=True, add_leaf_bones=False, bake_anim=animated, path_mode='COPY', embed_textures=True, object_types={'ARMATURE', 'MESH'})
+            elif kind == 'usd' and not hasattr(bpy.types, 'WM_OT_usd_export'): raise ValueError('this Blender is built without USD. Blender on a computer writes it, and here glb, fbx and blend work')
             elif kind == 'usd': bpy.ops.wm.usd_export(filepath=path, selected_objects_only=True, export_animation=animated, export_armatures=True, export_shapekeys=True)
             else: continue
             files.append(path)
@@ -147,11 +152,11 @@ def write(char, formats=('glb',), name=None, lods=True, texture_size=1024, anima
                 _select(char.rig, bag[0])
                 path = folder + '%s_LOD%d.glb' % (name, level[0])
                 _glb(path, False)
-                _stamp(char, path, False)
-                files.append(path)
             finally:
                 _clean(*bag)
                 for o in hidden: o.hide_viewport = False
+            _stamp(char, path, False)  # after the copies are gone, because they hang on the same rig
+            files.append(path)
     bpy.context.scene.frame_set(frame)
     missing = [p for p in files if not os.path.isfile(p)]
     if missing: raise RuntimeError('Blender wrote no file at ' + ', '.join(missing))

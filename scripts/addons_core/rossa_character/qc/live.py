@@ -85,23 +85,21 @@ class Still:
         for b, act, slot in self.kept: b.animation_data.action = act; b.animation_data.action_slot = slot
         for o in self.others: o.hide_render = False
 
-    def open(self, amount, head=None):
-        """Opens the mouth as this file opens it: the shape where there is one, else the bone with its corrective."""
+    def open(self, amount):
+        """Opens the mouth as this file opens it: by the jawOpen shape where it has one, as face capture plays it, else by the bone with its corrective."""
         from mathutils import Quaternion, Vector
         shape = False
         for o in self.who.meshes():
             blocks = o.data.shape_keys.key_blocks if o.data.shape_keys else {}
             for n in ('jawOpen', 'jawOpen_corrective'):
                 if n in blocks: blocks[n].value = amount; shape |= n == 'jawOpen'
+        if shape: return
         rig = self.who.char.solve()[1] if isinstance(self.who, Own) else self.who.head.rig
         bone = self.who.rig.pose.bones['jaw']
         R = bone.bone.matrix_local.to_3x3()
         bone.rotation_mode = 'QUATERNION'
         bone.rotation_quaternion = (R.inverted() @ Quaternion((1, 0, 0), rig.angle * amount).to_matrix() @ R).to_quaternion()
         bone.location = R.inverted() @ Vector(rig.slide * amount)
-        if shape:  # the skin is already moved by the shape, so only what hangs on the bone alone may turn: the lower teeth and the tongue
-            face = next(o for o in self.who.meshes() if o.data.shape_keys and 'jawOpen' in o.data.shape_keys.key_blocks)
-            face.data.shape_keys.key_blocks['jawOpen'].value = 0
 
 
 def render(path, size, samples):
@@ -144,19 +142,18 @@ def spot(camera, p, picture, r=2):
     return np.median(part.reshape(-1, 3), axis=0) if part.size else np.full(3, np.nan)
 
 
-def shots(who, folder, name, light, size=256, samples=8):
+def shots(who, folder, name, light, size=256, samples=16):
     """One row of the sheet: six cameras under one light. Gives its file and what the ear and the mouth showed."""
     import bpy
     stage = __import__('importlib').import_module('rossa_character.stage')
     os.makedirs(folder, exist_ok=True)
     at, row, seen = who.stand(), [], {'light': light}
     rig = who.head.rig if isinstance(who, Guest) else who.char.solve()[1]
-    V = who.head.V if isinstance(who, Guest) else rig.V
+    V, N = (who.head.V, who.head.N) if isinstance(who, Guest) else who.char.skin()[:2]
     J, k = at['joints'], at['size']
     eye = (np.array(J['eye_l']) + J['eye_r']) / 2
-    ear = V[(V[:, 2] > eye[2] - .035 * k) & (V[:, 2] < eye[2] + .012 * k) & (V[:, 1] > eye[1] + .05 * k) & (V[:, 1] < eye[1] + .13 * k) & (V[:, 0] > 0)]
-    ear = ear[np.argsort(-ear[:, 0])[:40]]
-    neck = V[(V[:, 2] < eye[2] - .10 * k) & (V[:, 2] > eye[2] - .13 * k) & (V[:, 0] > .03 * k) & (V[:, 1] > eye[1] + .07 * k)][:40]
+    ear = V[(V[:, 2] > eye[2] - .035 * k) & (V[:, 2] < eye[2] + .012 * k) & (V[:, 1] > eye[1] + .05 * k) & (V[:, 1] < eye[1] + .13 * k) & (V[:, 0] > 0) & (N[:, 1] < -.5)]
+    ear = ear[np.argsort(-ear[:, 0])[:30]]  # the front of the ear, which the sun behind the head does not reach
     hair = [o for o in who.meshes() if any(h in o.name.lower() for h in ('hair', 'scalp'))]
     with Still(who) as pose:
         for view in stage.HEAD_CAMERAS:
@@ -166,9 +163,6 @@ def shots(who, folder, name, light, size=256, samples=8):
             bpy.context.view_layer.update()
             path = '%s_shot.png' % folder
             a = render(path, size, samples)
-            if view == 'ear_back':
-                chroma = lambda P: float(np.nanmedian([(lambda c: c[0] / max(c[1] + c[2], .02))(spot(camera, p, a, 1)) for p in P]))
-                seen['ear'] = chroma(ear) / max(chroma(neck), 1e-3) if len(ear) and len(neck) else None
             if view == 'mouth' and rig is not None:
                 u, d = rig.lips[0, 'l']
                 K = gates.character_module()['kinematics']
@@ -177,6 +171,19 @@ def shots(who, folder, name, light, size=256, samples=8):
                 skin = spot(camera, low + [0, -.002 * k, -.022 * k], a, 3)
                 seen['mouth'] = float(inner.mean() / max(skin.mean(), .02))
             row.append(label(a, '%s %s' % (light, view.replace('_', ' ')), max(1, size // 128)))
+        if light == 'golden' and len(ear):
+            # From the front, with the sun behind: the same picture with no light inside the skin says what the skin itself lets through.
+            pose.open(0)
+            for o in hair: o.hide_render = True
+            camera = stage.set_up(who, light, 'front')
+            inside = [n.inputs['Subsurface Weight'] for o in who.meshes() for m in o.data.materials if m and m.node_tree for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED']
+            kept, red = [i.default_value for i in inside], []
+            for weights in (kept, [0] * len(kept)):
+                for i, v in zip(inside, weights): i.default_value = v
+                a = render(path, size * 2, samples)
+                red.append(float(np.median([(lambda c: c[0] / max(c[1] + c[2], .02))(spot(camera, p, a, 1)) for p in ear])))
+            for i, v in zip(inside, kept): i.default_value = v
+            seen['ear'] = red[0] / max(red[1], 1e-3)
         for o in hair: o.hide_render = False
     os.unlink(path)
     stage.clear()
@@ -188,16 +195,15 @@ def shots(who, folder, name, light, size=256, samples=8):
 def judge(rows):
     """G2 from the rows that `shots` gave."""
     at = {r['light']: r for r in rows}
-    ears = [at[n].get('ear') if n in at else None for n in ('golden', 'studio')]
-    shift = ears[0] / ears[1] if None not in ears and np.isfinite(ears).all() and ears[1] else None
+    shift = at.get('golden', {}).get('ear')
     dark = {r['light']: round(r['mouth'], 3) for r in rows if 'mouth' in r}
     count = sum(r['pictures'] for r in rows)
     return gates.gate('Stills', [gates.check('pictures', count == len(gates.LIGHTS) * len(gates.CAMERAS), {'lights': list(at), 'cameras': list(gates.CAMERAS), 'count': count}, '4 lights by 6 cameras'),
-                                 gates.check('ear.redWhenLitFromBehind', None if shift is None else shift >= gates.LIMITS['ear'], None if shift is None else round(shift, 3), gates.LIMITS['ear'], 'the ear\'s red against the neck\'s, at golden hour over the studio. 1 is no light through the ear'),
+                                 gates.check('ear.redWhenLitFromBehind', None if shift is None else shift >= gates.LIMITS['ear'], None if shift is None else round(shift, 3), gates.LIMITS['ear'], 'how much redder the ear is, lit from behind, than in the same picture with no light inside the skin. 1 is an ear like wood'),
                                  gates.check('mouth.dark', max(dark.values()) <= gates.LIMITS['mouth'] if dark else None, dark, gates.LIMITS['mouth'], 'the inside of the mouth over the skin of the chin, with the jaw open 0.6')])
 
 
-def stills(who, folder, name, size=256, samples=8):
+def stills(who, folder, name, size=256, samples=16):
     """G2 in one go: every light by every camera, judged, and the rows put together as one sheet."""
     import bpy
     stage = __import__('importlib').import_module('rossa_character.stage')
@@ -213,16 +219,30 @@ def stills(who, folder, name, size=256, samples=8):
     return judge([r for r, _ in made]), [sheet]
 
 
-def speed(steps=24):
-    """Animation steps a second with the window drawn, as a person sees them."""
+def speed(who, steps=24):
+    """Pictures a second in the window while the character moves: its own performance, or a nod with an open mouth when it has none."""
     import bpy
+    from mathutils import Quaternion
     scene = bpy.context.scene
-    was = scene.frame_current
+    was, acts = scene.frame_current, who.rig.animation_data and who.rig.animation_data.action
+    bones = [who.rig.pose.bones[n] for n in ('spine_02', 'neck_01', 'jaw') if n in who.rig.pose.bones]
+    keys = [k for o in who.meshes() if o.data.shape_keys for k in o.data.shape_keys.key_blocks if k.name in ('mouthSmileLeft', 'eyeBlinkLeft', 'browInnerUp')]
+    for b in bones if not acts else (): b.rotation_mode = 'QUATERNION'
     t = time.perf_counter()
-    try: bpy.ops.wm.redraw_timer(type='ANIM_STEP', iterations=steps)
+    try:
+        if acts: bpy.ops.wm.redraw_timer(type='ANIM_STEP', iterations=steps)
+        else:
+            for k in range(steps):
+                for b in bones: b.rotation_quaternion = Quaternion((1, .01 * (k % 8), 0, 0)).normalized()
+                for q in keys: q.value = (k % 8) / 8
+                bpy.context.view_layer.update()
+                bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
     except RuntimeError: return None
     fps = steps / (time.perf_counter() - t)
-    scene.frame_set(was)
+    if acts: scene.frame_set(was)
+    else:
+        for b in bones: b.rotation_quaternion = Quaternion()
+        for q in keys: q.value = 0
     return fps
 
 
@@ -234,7 +254,7 @@ def filmed(char, every=3, most=40):
     return list(range(first, info['start'] + info['frames'], every))[:most]
 
 
-def film(char, folder, name, frames, size=256, samples=4):
+def film(char, folder, name, frames, size=256, samples=12):
     """A picture of each of these frames, with its number on it."""
     import bpy
     stage = __import__('importlib').import_module('rossa_character.stage')
@@ -268,12 +288,12 @@ def run(char, wanted=None, reference=None, cast=None, texture_size=1024, picture
     out, made = {}, []
     head = gates.Head(g) if set(wanted) & {'G5', 'G6', 'G7'} else None
     if 'G0' in wanted: out['G0'] = gates.g0(g, drivers)
-    if 'G1' in wanted: out['G1'] = gates.g1(g, files, speed() if measured else None)
+    if 'G1' in wanted: out['G1'] = gates.g1(g, files, speed(Own(char)) if measured else None)
     if 'G2' in wanted:
         if pictures: out['G2'], sheet = stills(Own(char), folder, char.rig.name); made += sheet
         else: out['G2'] = gates.not_run('Stills', 'pictures were turned off')
     if {'G3', 'G4'} & set(wanted):
-        moved, spoke = gates.motion(measured, drivers, lips)
+        moved, spoke = gates.motion(measured, drivers, lips, info.get('clothMm') if measured else None)
         if 'G3' in wanted: out['G3'] = moved
         if 'G4' in wanted: out['G4'] = spoke
     if 'G5' in wanted: out['G5'] = gates.g5(g, head, reference)

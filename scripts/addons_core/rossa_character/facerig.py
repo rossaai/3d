@@ -15,8 +15,26 @@ COMBOS = (('jawOpen', 'mouthSmileLeft'), ('jawOpen', 'mouthSmileRight'), ('jawOp
           ('eyeBlinkRight', 'eyeSquintRight'), ('browInnerUp', 'browOuterUpLeft'), ('browInnerUp', 'browOuterUpRight'))
 
 
+def seen_in_front(P, size):
+    """Which of these places near the mouth have no skin before them. The lining behind the lip faces forward too, and nobody sees a tooth through it."""
+    d = P[:, None] - P[None]
+    return ~((np.hypot(d[..., 0], d[..., 2]) < .002 * size) & (d[..., 1] > .003 * size)).any(1)
+
+
+def puff(V, tris, marks, size):
+    """cheekPuff for a base whose own moves nothing: each cheek swells between the corner of the mouth and the angle of the jaw."""
+    from .garment import normals
+    N, out = normals(V, tris), np.zeros_like(V)
+    for side in 'lr':
+        c = V[marks['cheilion_' + side]] * .62 + V[marks['gonion_' + side]] * .38
+        d = np.linalg.norm((V - c) * [1, .8, 1], axis=1) / (.021 * size)
+        out += N * (np.exp(-d ** 2) * .008 * size)[:, None]
+    at = np.flatnonzero(np.linalg.norm(out, axis=1) > 1e-5)
+    return at, out[at]
+
+
 class FaceRig:
-    def __init__(self, V, joints, shapes, radius=.0121):
+    def __init__(self, V, joints, shapes, radius=.0121, hold=True):
         """V: the head in its rest pose, metres. joints: {name: place}. shapes: {name: (vertices, moves)}."""
         self.V, self.joints, self.shapes, self.radius = np.asarray(V, float), {k: np.array(v, float) for k, v in joints.items()}, dict(shapes), radius
         if 'jawOpen' not in self.shapes: raise ValueError('this head has no jawOpen shape, so its jaw cannot be read')
@@ -25,7 +43,7 @@ class FaceRig:
         self.find_lips()
         self.find_lids()
         self.add_shapes()
-        self.hold_lips()
+        if hold: self.hold_lips()
 
     def dense(self, name):
         out = np.zeros_like(self.V)
@@ -111,34 +129,48 @@ class FaceRig:
 
     def hold_lips(self, most=.0012):
         """A shape that drives one lip through the other pushes that lip along instead, as skin does."""
-        for name in [n for n in self.shapes if n.startswith('mouth')]:
+        mouth = [n for n in self.shapes if n.startswith('mouth')]
+        # Both sides play together, so a side may take no more than its half of what the pair is allowed.
+        for names in [(n,) for n in mouth] + [(n, n[:-4] + 'Right') for n in mouth if n.endswith('Left') and n[:-4] + 'Right' in mouth]:
             # mouthClose closes a jaw that is open, so it is read at half of both.
-            by = .5 if name == 'mouthClose' else 1.0
-            values = {name: np.full(1, by), **({'jawOpen_corrective': np.full(1, .5)} if by < 1 else {})}
-            gap = self.gaps(values, np.full(1, .5 if by < 1 else 0.0))[0] / self.size
-            deep = np.maximum(-gap - most, 0) / by
-            if not deep.any(): continue
-            fix = sum(-d * self.size / PULL * self.dense('lipZip_%d' % k) for k, d in enumerate(deep) if d)
-            move = self.dense(name) + fix
-            at = np.flatnonzero(np.linalg.norm(move, axis=1) > 2e-5)
-            self.shapes[name] = at, move[at]
+            by = .5 if names == ('mouthClose',) else 1.0
+            values = {n: np.full(1, by) for n in names} | ({'jawOpen_corrective': np.full(1, .5)} if by < 1 else {})
+            for _ in range(5):  # a lip that moves one place moves the next one too
+                gap = self.gaps(values, np.full(1, .5 if by < 1 else 0.0))[0] / self.size
+                deep = np.maximum(-gap - (most if by == 1 else 0), 0) / by / len(names)  # mouthClose makes the lips touch and no more
+                if deep.max() < 5e-5: break
+                fix = sum(-d * self.size / PULL * self.dense('lipZip_%d' % k) for k, d in enumerate(deep) if d)
+                for name in names:
+                    move = self.dense(name) + fix
+                    at = np.flatnonzero(np.linalg.norm(move, axis=1) > 2e-5)
+                    self.shapes[name] = at, move[at]
 
-    def clear_teeth(self, tris, teeth, most=.0005):
-        """Where a shape pulls the lips back through the teeth, the teeth hold the lips out. teeth: places of the front teeth."""
+    def jaw_move(self, name):
+        """How far the whole jaw goes in jawLeft, jawRight or jawForward. The lower teeth and the tongue go with it."""
+        return np.median(self.dense(name)[self.jaw_weight > .9 * self.jaw_weight.max()], axis=0) if name in self.shapes else np.zeros(3)
+
+    def clear_teeth(self, tris, upper, lower, most=.0005):
+        """Where a shape pulls the lips back through the teeth, the teeth hold the lips out. upper, lower: places of the teeth."""
         s = self.size
         near = np.flatnonzero((np.linalg.norm(self.V - self.stomion, axis=1) < .036 * s) & (self.V[:, 1] < self.stomion[1] + .016 * s))
         back = np.full(len(self.V), -1); back[near] = np.arange(len(near))
         tri = back[tris[np.isin(tris, near).all(1)]]
-        Q = np.asarray(teeth)[np.asarray(teeth)[:, 1] < np.percentile(np.asarray(teeth)[:, 1], 45)]
-        Q = Q[::max(1, len(Q) // 700)]
-        for name in [n for n in self.shapes if n.startswith('mouth') and n != 'mouthClose']:
+        # A seam of the texture holds two vertices in one place, and only both together face the way the skin does.
+        one = np.unique(np.round(self.V[near] * 1e5), axis=0, return_inverse=True)[1].ravel()
+
+        def facing(P):
+            n = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+            return K.unit(np.stack([np.bincount(one[tri.ravel()], np.repeat(n[:, k], 3), len(P)) for k in range(3)], 1))[one][:, 1]
+        skin = seen_in_front(self.V[near], s)
+        front = lambda P: (lambda F: F[::max(1, len(F) // 400)])(P[P[:, 1] < np.percentile(P[:, 1], 45)]) if len(P) else np.zeros((0, 3))
+        upper, lower = front(np.asarray(upper)), front(np.asarray(lower))
+        for name in [n for n in self.shapes if n.startswith(('mouth', 'noseSneer', 'cheek', 'jawLeft', 'jawRight', 'jawForward')) and n != 'mouthClose']:
+            Q = np.concatenate([upper, lower + (self.jaw_move(name) if name.startswith('jaw') else 0)])
             move = self.dense(name)
             pushed = False
             for _ in range(9):
                 P = self.V[near] + move[near]
-                n = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
-                normal = K.unit(np.stack([np.bincount(tri.ravel(), np.repeat(n[:, k], 3), len(P)) for k in range(3)], 1))
-                outer = np.flatnonzero(normal[:, 1] < -.45)
+                outer = np.flatnonzero((facing(P) < -.45) & skin)
                 d = Q[:, None] - P[outer][None]
                 behind = np.where((np.hypot(d[..., 0], d[..., 2]) < .0016 * s) & (-d[..., 1] < .008 * s), -d[..., 1], 0).max(1)
                 bad = behind > most * s

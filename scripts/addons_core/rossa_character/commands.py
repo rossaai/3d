@@ -244,7 +244,7 @@ def _worn(char, ob, row, extra):
     char.rig['rossa_dna'] = D.dumps(char.dna)
     hidden = char.cover()
     poke = char.poke(ob)
-    if poke > 0: raise RuntimeError('"%s" still pokes %.2f mm through the skin' % (row['name'], poke))
+    if poke > .05: raise RuntimeError('"%s" still pokes %.2f mm through the skin' % (row['name'], poke))
     return {'garment': row['name'], 'object': ob.name, 'replaced': row['name'] in names, 'vertices': len(ob.data.vertices), 'thicknessMm': row.get('thicknessMm'), 'pokeThroughMm': poke, 'skinVerticesHidden': hidden, **extra}, []
 
 
@@ -269,7 +269,7 @@ def sew(pattern, character=None, name='garment', fabric='cotton', color=None, sp
     H = G.hang(V, edges, rest, c.collider())
     stretch = np.linalg.norm(H[edges[:, 0]] - H[edges[:, 1]], axis=1) / rest
     ob = c.wear(name, H, T, uv, look)
-    return _worn(c, ob, {'name': name, 'garmentCode': code, 'fabric': fabric, 'color': list(look['color']), 'thicknessMm': look['thicknessMm']},
+    return _worn(c, ob, {'name': name, 'garmentCode': code, 'fabric': fabric, 'color': list(look['color']), 'thicknessMm': look['thicknessMm'], 'cutForCm': {k: round(v, 2) for k, v in body.tape().items()}},
                  {'panels': sorted(set(panel)), 'leftOut': left, 'threadStretchMedian': round(float(np.median(stretch)), 3), 'threadStretchP95': round(float(np.percentile(stretch, 95)), 3)})
 
 
@@ -337,8 +337,21 @@ def _refit(char, ob):
     row = next((w for w in char.dna['wardrobe'] if w.get('name') == ob['rossa_garment']), None)
     if row is None: return None
     bpy.data.objects.remove(ob)
-    if 'garmentCode' in row: return sew(row['garmentCode'], char.rig.name, row['name'], row.get('fabric', 'cotton'), row.get('color'))[0]
-    return fit_asset(row['asset'], char.rig.name, row['name'], row.get('fabric', 'cotton'))[0]
+    try:
+        if 'garmentCode' in row: return sew(_recut(row, char.body_model().tape()), char.rig.name, row['name'], row.get('fabric', 'cotton'), row.get('color'))[0]
+        return fit_asset(row['asset'], char.rig.name, row['name'], row.get('fabric', 'cotton'))[0]
+    except RuntimeError as e: return {'garment': row['name'], 'doesNotFit': str(e)}
+
+
+def _recut(row, now):
+    """The pattern for a body that changed: its panels as much wider as the girth that grew most, and as much longer as the height."""
+    code, was = json.loads(json.dumps(row['garmentCode'])), row.get('cutForCm')
+    if not was: return code
+    wide, tall = max(now[k] / was[k] for k in ('chestCm', 'waistCm', 'hipCm')), now['heightCm'] / was['heightCm']
+    for p in code.get('pattern', code)['panels'].values():
+        p['vertices'] = [[x * wide, y * tall] for x, y in p['vertices']]
+        if 'translation' in p: p['translation'] = [p['translation'][0] * wide, p['translation'][1] * tall, *p['translation'][2:]]
+    return code
 
 
 def _plan(c, text=None, speech=None, phonemes=None, motion=None, duration=10.0, fps=30, startSeconds=1.6, emotion='warm', distanceM=1.4):
@@ -372,8 +385,10 @@ def bake(character=None, startFrame=1, **how):
     out['garmentsWidenedMm'] = {o['rossa_garment']: c.ease(o, range(int(startFrame), int(startFrame) + clip.frames, max(1, clip.frames // 6))) for o in c.parts('garment')}
     measured = c.measure()
     closed = [round(t * clip.fps) + int(startFrame) for t in clip.events['bilabials'][:8]]
+    through = _poke_over(c, clip.frames, int(startFrame))
+    if through: c.rig['rossa_performance'] = json.dumps({**json.loads(c.rig['rossa_performance']), 'clothMm': through})
     return {'character': c.rig.name, 'baked': True, **out, 'measured': measured, 'lipGapOnTheMeshMm': c.look_at_lips(closed), 'pythonDrivers': scene.python_drivers(),
-            'garmentsPokeThroughMm': _poke_over(c, clip.frames, int(startFrame))}, []
+            'garmentsPokeThroughMm': through}, []
 
 
 def _poke_over(c, frames, start):

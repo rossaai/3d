@@ -69,7 +69,7 @@ class Editor:
         if os.path.isdir(own): shutil.rmtree(own, ignore_errors=True)
 
     def call(self, request, *flags):
-        done = subprocess.run([self.tool, *flags, '-'], input=json.dumps(request), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=180)
+        done = subprocess.run([self.tool, *flags, '-'], input=json.dumps(request), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=600 if flags else 180)  # -w stands in line for a free editor for up to 540 seconds
         try: out = json.loads(done.stdout)
         except ValueError: raise RuntimeError('the editor said: ' + (done.stdout + done.stderr)[-600:])
         if out.get('outputPath'):

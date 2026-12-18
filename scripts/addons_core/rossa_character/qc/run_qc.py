@@ -72,7 +72,7 @@ def stills(editor, who, name, pictures, size, samples):
     return judge(seen), [sheet(rows, os.path.join(pictures, name + '_G2_sheet.png'))] if pictures else []
 
 
-def check_file(path, wanted=ALL, reference=None, cast=None, pictures=None, live=True, size=256, samples=8):
+def check_file(path, wanted=ALL, reference=None, cast=None, pictures=None, live=True, size=256, samples=16):
     """The whole result for one GLB."""
     g = gltf.read(path)
     out, files, fps = {}, [], None
@@ -83,17 +83,15 @@ def check_file(path, wanted=ALL, reference=None, cast=None, pictures=None, live=
         from qc.editor import Editor
         with Editor([path]) as editor:
             seen, _ = editor.python("""from qc import live
-import bpy
 live.GUEST = live.Guest(%r)
-bpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, 60
-answer({'fps': live.speed()})""" % ('/work/' + os.path.basename(path)))
+answer({'fps': live.speed(live.GUEST)})""" % ('/work/' + os.path.basename(path)))
             fps = seen['fps']
             if 'G2' in wanted: seen['G2'], files = stills(editor, 'live.GUEST', os.path.splitext(os.path.basename(path))[0], pictures, size, samples)
     if 'G0' in wanted: out['G0'] = gates.g0(g)
     if 'G1' in wanted: out['G1'] = gates.g1(g, None, fps)
     if 'G2' in wanted: out['G2'] = seen['G2'] if seen and 'G2' in seen else gates.not_run('Stills', fault or 'no editor was used')
     if {'G3', 'G4'} & set(wanted):
-        moved, spoke = gates.motion(gates.read_motion(g, head) if head else None)
+        moved, spoke = gates.motion(gates.read_motion(g, head) if head else None, cloth=(g.extras.get('performance') or {}).get('clothMm'))
         if 'G3' in wanted: out['G3'] = moved
         if 'G4' in wanted: out['G4'] = spoke
     if 'G5' in wanted: out['G5'] = gates.g5(g, head, reference) if head else gates.not_run('Likeness', fault)
@@ -103,7 +101,7 @@ answer({'fps': live.speed()})""" % ('/work/' + os.path.basename(path)))
     return {**summary(path, g, out), 'limits': gates.LIMITS, 'pictures': files}
 
 
-def check_character(spec, pictures, wanted=ALL, reference=None, base=None, wear=None, size=256, samples=8):
+def check_character(spec, pictures, wanted=ALL, reference=None, base=None, wear=None, size=256, samples=16):
     """Makes a character from a spec in the editor, directs it, exports it, and runs every gate on it there."""
     from qc.editor import KIT, Editor
     from rossa_character import dna
@@ -127,7 +125,7 @@ answer(r)''' % ([w for w in wanted if w != 'G2'], reference))
         if {'G3', 'G4'} & set(wanted):
             frames, _ = editor.python('from qc import live\nfrom rossa_character import scene\nanswer(live.filmed(scene.find()))')
             shots = {}
-            for k in range(0, len(frames), 10): shots.update(editor.python('from qc import live\nfrom rossa_character import scene\nlive.film(scene.find(), "/work/", %r, %r, %d, 4)\nanswer(1)' % (made['name'], frames[k:k + 10], size))[1])
+            for k in range(0, len(frames), 10): shots.update(editor.python('from qc import live\nfrom rossa_character import scene\nlive.film(scene.find(), "/work/", %r, %r, %d, 12)\nanswer(1)' % (made['name'], frames[k:k + 10], size))[1])
             rows = [at for name, at in sorted(shots.items()) if '_film_' in name]
             kept.append(sheet(rows[::max(1, len(rows) // 8)][:8], os.path.join(pictures, made['name'] + '_G3G4_strip.png'), True))
             kept.append(ffmpeg(rows, os.path.join(pictures, made['name'] + '_G3G4.mp4'), 10))
@@ -148,7 +146,7 @@ def main(argv=None):
     p.add_argument('--out', help='where the JSON goes. It is printed either way')
     p.add_argument('--no-live', action='store_true')
     p.add_argument('--size', type=int, default=256)
-    p.add_argument('--samples', type=int, default=8)
+    p.add_argument('--samples', type=int, default=16)
     a = p.parse_args(argv)
     wanted = [w.strip().upper() for w in a.gates.split(',') if w.strip()]
     if set(wanted) - set(ALL): p.error('gates are ' + ', '.join(ALL))
@@ -167,4 +165,7 @@ def main(argv=None):
     return {'pass': 0, 'fail': 1, 'incomplete': 2}[result['verdict']]
 
 
-if __name__ == '__main__': sys.exit(main())
+if __name__ == '__main__':
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that a stopped run still closes its editor
+    sys.exit(main())

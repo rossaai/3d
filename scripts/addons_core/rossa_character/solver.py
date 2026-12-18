@@ -290,7 +290,7 @@ def phenotype(dna):
     neutral = .25 - .08 * d['sexRatio']
     child = smooth((18 - age) / 10) if age < 18 else 0.0
     return {'anny_gender_male': d['sexRatio'] * float(1 - child), 'anny_age_child': float(child), 'anny_age_elderly': float(np.clip((age - 35) / 40, 0, 1.15)),
-            'anny_weight_heavy': float(np.clip((d['bodyFat'] - neutral) / .2, 0, 1.2)), 'anny_weight_slim': float(np.clip((neutral - d['bodyFat']) / .12, 0, 1)),
+            'anny_weight_heavy': float(np.clip((d['bodyFat'] - neutral) / .2, 0, 1.8)), 'anny_weight_slim': float(np.clip((neutral - d['bodyFat']) / .12, 0, 1)),
             'anny_muscle_high': float(np.clip((d['muscleTone'] - .5) * 2, 0, 1))}
 
 
@@ -346,15 +346,19 @@ def solve_body(human, dna, body=None):
 
     The narrowest and the widest places of a body move as it changes, so the tape's levels are found again on the result."""
     first = body = body or human.body()
-    weights = human.weights()
-    for _ in range(4):
-        out = _solve_at(human, dna, body)
+    weights, build = human.weights(), dna['demographics']['bodyFat']
+    for _ in range(8):
+        out = _solve_at(human, {**dna, 'demographics': {**dna['demographics'], 'bodyFat': build}}, body)
         V, J = human.shaped(out['weights'], out['warps'])
         there = Body(V, human.tris, dict(zip(human.names, J)), weights, human.marks, first)
-        now = there.tape()
-        if all(abs(now[k] - body.tape(V)[k]) * out['scale'] < .15 for k in ('waistCm', 'hipCm')): break
+        now, then = there.tape(), body.tape(V)
+        # A girth that its own shape cannot reach needs a heavier or a slimmer person.
+        short = -max((out['report'][k]['gapMm'] or 0 for k in ('waistCm', 'hipCm', 'chestCm')), key=abs)
+        if abs(short) > .8 and 0 < build < 1: build = float(np.clip(build + np.clip(short * .006, -.12, .12), 0, 1))
+        elif all(abs(now[k] - then[k]) * out['scale'] < .15 for k in ('waistCm', 'hipCm')): break
         body = copy.copy(body)
         body.waist, body.hip = there.waist, there.hip
+    if build != dna['demographics']['bodyFat']: out['report']['bodyFatUsed'] = round(build, 3)
     return out
 
 

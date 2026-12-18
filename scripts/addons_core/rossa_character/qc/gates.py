@@ -13,7 +13,7 @@ ARKIT = ('browDownLeft browDownRight browInnerUp browOuterUpLeft browOuterUpRigh
          'mouthFrownRight mouthFunnel mouthLeft mouthLowerDownLeft mouthLowerDownRight mouthPressLeft mouthPressRight mouthPucker mouthRight mouthRollLower mouthRollUpper mouthShrugLower mouthShrugUpper mouthSmileLeft '
          'mouthSmileRight mouthStretchLeft mouthStretchRight mouthUpperUpLeft mouthUpperUpRight noseSneerLeft noseSneerRight tongueOut').split()
 EPIC = re.compile(rb'metahuman|epic ?games|unreal ?engine|fortnite|\.uasset|/Game/|quixel|megascans', re.I)
-LIMITS = {'bytes': 12 * 10 ** 6, 'triangles': 150000, 'texture': 2048, 'overdraw': 12.0, 'fps': 24.0, 'tongueJoints': 4, 'doubleJawMm': 14.0, 'teethMm': 1.0, 'lipsMm': 2.0, 'clothMm': .5,
+LIMITS = {'bytes': 12 * 10 ** 6, 'triangles': 150000, 'texture': 2048, 'overdraw': 12.0, 'fps': 24.0, 'tongueJoints': 4, 'doubleJawMm': 14.0, 'teethMm': 1.0, 'lipsMm': 2.0, 'clothMm': .5, 'clothMoveMm': 1.0,
           'lidMm': 1.0, 'breathMm': (3.0, 8.0), 'skate': 1.5, 'ear': 1.04, 'mouth': .5, 'nme': .06, 'iou': .9, 'deltaE': 6.0, 'freckles': .5, 'apart': .006}
 COMBOS = ((('mouthSmileLeft', 1), ('mouthSmileRight', 1)), (('mouthFunnel', 1), ('mouthPucker', .6)), (('mouthPressLeft', 1), ('mouthPressRight', 1)), (('mouthRollLower', 1), ('mouthRollUpper', 1)),
           (('jawOpen', .5), ('mouthSmileLeft', .8), ('mouthSmileRight', .8)), (('jawOpen', .6), ('mouthFunnel', .8)), (('mouthStretchLeft', .8), ('mouthStretchRight', .8)), (('eyeBlinkLeft', 1), ('eyeBlinkRight', 1), ('mouthSmileLeft', .8), ('mouthSmileRight', .8)))
@@ -81,7 +81,7 @@ class Head:
             sparse = {'jawOpen': (on, whole[on]), **{n: v for n, v in sparse.items() if n[0].islower() and not n.startswith(('combo', 'lipZip', 'pose', 'jawOpen'))}}
         self.full = sparse.get('jawOpen')
         radius = float(g.extras.get('eyeRadius', .0121))
-        self.rig = M['facerig'].FaceRig(self.V, self.joints, {n: v for n, v in sparse.items() if not n.startswith(('combo', 'lipZip', 'anny_', 'face_id_'))}, radius) if self.full else None
+        self.rig = M['facerig'].FaceRig(self.V, self.joints, {n: v for n, v in sparse.items() if not n.startswith(('combo', 'lipZip', 'anny_', 'face_id_'))}, radius, hold=False) if self.full else None
         self.size = self.rig.size if self.rig else 1.0
 
     def posed(self, V, shapes, jaw, values, opens=None):
@@ -186,6 +186,13 @@ def penetration(g, head):
     tri = head.T[np.isin(head.T, near).all(1)]
     back = np.full(len(head.V), -1); back[near] = np.arange(len(near)); tri = back[tri]
     V, jaw = head.V[near], head.jaw[near]
+    one = np.unique(np.round(V * 1e5), axis=0, return_inverse=True)[1].ravel()  # a texture seam splits a vertex, and its halves face apart
+
+    def facing(P):
+        n = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+        n = np.stack([np.bincount(one[tri.ravel()], np.repeat(n[:, k], 3), len(P)) for k in range(3)], 1)[one]
+        return n[:, 1] / np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+    skin = character_module()['facerig'].seen_in_front(V, head.size)
     shapes = {k: m[near] for k, m in head.shapes.items() if k in ARKIT or k == 'jawOpen_corrective'}
     worst = {'teethMm': (0.0, None), 'lipsMm': (0.0, None)}
     # mouthClose says how far the lips close over a jaw that is open, so it is posed with that jaw.
@@ -201,10 +208,7 @@ def penetration(g, head):
         cross = float(-gap * 1000 / head.size)
         if cross > worst['lipsMm'][0]: worst['lipsMm'] = cross, label
         P = head.posed(V, shapes, jaw, pose)
-        n = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
-        normal = np.stack([np.bincount(tri.ravel(), np.repeat(n[:, k], 3), len(P)) for k in range(3)], 1)
-        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-        outer = np.flatnonzero(normal[:, 1] < -.45)
+        outer = np.flatnonzero((facing(P) < -.45) & skin)
         O = P[outer].astype(np.float32)
         for Q, own, hold in teeth:
             Q = head.posed(Q, own, hold, [(a, v) for a, v in pose if a == 'jawOpen' or a in own])
@@ -266,7 +270,7 @@ def g1(g, files=None, fps=None):
 
 # ---- G3 and G4: it moves and speaks ------------------------------------------------------------------------------------
 
-def motion(measured, drivers=None, mesh=None):
+def motion(measured, drivers=None, mesh=None, cloth=None):
     """The gates on motion and speech from performance.measure, of keyframes or of a file's own animation."""
     if measured is None:
         why = 'the file has no animation'
@@ -276,6 +280,7 @@ def motion(measured, drivers=None, mesh=None):
     body = [check('lidFollow', m['lidFollow']['worstMm'] < LIMITS['lidMm'], m['lidFollow'], LIMITS['lidMm']),
             check('breathing', all(low <= v <= high for v in m['breathing']['clavicleMm']), m['breathing'], [low, high]),
             check('footSkate', m['feet']['worstCmPerSec'] < LIMITS['skate'], m['feet'], LIMITS['skate'])]
+    if cloth: body.append(check('clothInMotion', max(cloth.values()) <= LIMITS['clothMoveMm'], cloth, LIMITS['clothMoveMm'], 'how far skin comes through each garment, in mm, at the worst of the frames that were read'))
     if drivers is not None: body.append(check('drivers.noPython', not drivers, drivers, 0))
     talk = [check('bilabials', None if not b['count'] else b['closedPct'] == 100, b, '100%', None if b['count'] else 'nothing in this performance closes the lips'),
             check('smileAU6', None if not s['smilingFrames'] else s['coupledPct'] == 100, s, '100%', None if s['smilingFrames'] else 'nobody smiles above 0.3 in this performance')]

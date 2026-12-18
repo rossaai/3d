@@ -4,7 +4,7 @@ import numpy as np
 from .kinematics import unit
 
 LAYERS = (('base', .5, 1.0, .0), ('mid', .34, .58, .004), ('fly', .16, .2, .008))  # name, share of the cards, width, how far out
-CARDS = {'none': 0, 'buzz': 0, 'pixie': 1300, 'crop': 1300, 'bob': 1000, 'shoulder': 1000, 'long': 1050, 'bun': 900, 'afro': 1300}
+CARDS = {'none': 0, 'buzz': 0, 'pixie': 1300, 'crop': 1300, 'bob': 860, 'shoulder': 860, 'long': 900, 'bun': 900, 'afro': 1300}
 REACH = {'none': 0, 'buzz': .006, 'pixie': .055, 'crop': .07, 'bob': .24, 'shoulder': .34, 'long': .6, 'bun': .3, 'afro': .1}
 # Radius and turn length of one curl, in metres, by type. 1 is straight, 4C is the tightest.
 CURL = {'1A': (0, .3), '1B': (.001, .2), '1C': (.002, .15), '2A': (.004, .11), '2B': (.006, .085), '2C': (.008, .07), '3A': (.010, .045), '3B': (.008, .03), '3C': (.006, .02), '4A': (.004, .012), '4B': (.003, .009), '4C': (.0025, .007)}
