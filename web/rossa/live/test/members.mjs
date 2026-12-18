@@ -7,13 +7,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const folder = path.resolve(process.argv[2] ?? ".");
-const { Format, addressOf, blocksOf, concat, merge, orderChange, same } = await import(pathToFileURL(path.join(folder, "blend.mjs")).href);
+const blend = await import(pathToFileURL(path.join(folder, "blend.mjs")).href);
+const { Format, addressOf, blocksOf, concat, merge, mergeMembers, orderChange, same } = blend;
 const format = new Format(new Uint8Array(readFileSync(path.join(folder, "dna.bin"))));
 
 let bad = 0;
 const check = (what, ok, found = "") => {
   if (!ok) bad++;
-  console.log(ok ? "ok  " : "FAIL", what, ok ? "" : JSON.stringify(found));
+  console.log(ok ? "ok  " : "FAIL", what, ok ? "" : JSON.stringify(found).slice(0, 400));
 };
 
 /** The merge as it was before members merged by themselves: block by block over the whole datablock. */
@@ -27,7 +28,7 @@ const code = (text) => [...text.padEnd(4, "\0")].reduce((sum, c, i) => sum + c.c
 /** Blocks in file order, each `{ type, label, words: { offset: number | label }, bytes: { offset: number } }`. */
 const write = (key, blocks) => {
   const address = addressOf(key);
-  const places = new Map(blocks.map((block, k) => [block.label, k === 0 ? address : (address + 16 * k) >>> 0]));
+  const places = new Map(blocks.map((block, k) => [block.label, k === 0 ? address : (address + 16 * k - 8) >>> 0]));
   return {
     address,
     bytes: concat(
@@ -86,13 +87,20 @@ const scene = ({ objects = [], bases = objects, fps = 24, empty = false }) => {
     ...gobject.items,
   ]);
 };
-// An object whose address is also one of the datablock's own blocks' (they are numbered 16 apart from its address)
-// is merged whole, as it was before: names that would be are skipped here, and one case below has one.
-const own = (key, address) => ((address - addressOf(key)) >>> 0) / 16 <= 20000;
+// Two names can hash to one address (OBThing2924 and OBThing3788 do): Blender gives the second another, so here the
+// second is left out.
+const named = new Map();
+for (let i = 0; i < 21000; i++) if (!named.has(addressOf(`OBThing${i}`))) named.set(addressOf(`OBThing${i}`), i);
 const objects = (n, from = 0) => {
   const out = [];
-  for (let i = from; out.length < n; i++) if (!own("GRShelf", addressOf(`OBThing${i}`)) && !own("SCScene", addressOf(`OBThing${i}`))) out.push(`OBThing${i}`);
+  for (let i = from; out.length < n; i++) if (named.get(addressOf(`OBThing${i}`)) === i) out.push(`OBThing${i}`);
   return out;
+};
+/** Where the merge by members gave up and the whole merge ran, or the two disagree. */
+let wholeRuns = 0;
+const counted = (format, base, first, later, address, ids) => {
+  if (mergeMembers(format, base, first, later, address, ids) === null) wholeRuns++;
+  return merge(format, base, first, later, address, ids);
 };
 const idsOf = (...lists) => new Set(lists.flat().map(addressOf));
 /** What a merged datablock holds, list by list: the names of the objects its items point at. */
@@ -118,7 +126,7 @@ const holds = (bytes, names) => {
 };
 const both = (what, make, b, f, l, ids, want) => {
   const [base, first, later] = [make(b), make(f), make(l)];
-  const fast = merge(format, base.bytes, first.bytes, later.bytes, base.address, ids);
+  const fast = counted(format, base.bytes, first.bytes, later.bytes, base.address, ids);
   const whole = mergeWhole(format, base.bytes, first.bytes, later.bytes, base.address, ids);
   const found = holds(fast.bytes, [...ids].length ? [...new Set([...(b.objects ?? []), ...(f.objects ?? []), ...(l.objects ?? []), ...(b.children ?? []), ...(f.children ?? []), ...(l.children ?? [])])] : []);
   check(`${what}: as the whole merge gives`, same(fast.bytes, whole.bytes) && fast.lost === whole.lost, [fast.lost, whole.lost]);
@@ -167,9 +175,30 @@ both("a scene: one adds, the other adds a view layer before the first", scene, s
 both("a scene: one adds, the other changes its frames a second", scene, sc(ten), sc([...ten, A]), sc(ten, { fps: 30 }), all, [[...ten, A], [...ten, A]]);
 
 {
-  const list = Array.from({ length: 5000 }, (_, i) => `OBThing${i}`);
-  const clash = list.find((name) => own("GRShelf", addressOf(name)));
-  both(`a collection where ${clash.slice(2)}'s address is one of its own blocks'`, collection, { objects: list }, { objects: [...list, A] }, { objects: [...list, B] }, idsOf(list, [A, B]));
+  // Objects are at multiples of 16 and a datablock's own blocks 8 past one, so no object's address is ever one of
+  // them. Before, OBThing4477 was at the 2,190th block of a collection of 5,000: a merge that moved its blocks made
+  // the collection hold that block where the object was.
+  const list = objects(5000);
+  const shelfAt = addressOf("GRShelf");
+  const clash = list.find((name) => ((addressOf(name) - shelfAt) >>> 0) / 16 <= list.length);
+  check("OBThing4477 is where a collection of 5,000 numbered one of its own blocks before", clash === "OBThing4477", clash);
+  const ownAddresses = new Set(blocksOf(collection({ objects: list }).bytes).slice(1).map((block) => block.address));
+  check("and none of its own blocks is at an object's address now", list.every((name) => !ownAddresses.has(addressOf(name))));
+  const [A, B] = objects(2, 20000);
+  const before = wholeRuns;
+  // One puts one in front, so every block of the result is numbered one further on than in the later change.
+  both("that collection: one puts one in front, the other adds at the end", collection, { objects: list }, { objects: [A, ...list] }, { objects: [...list, B] }, idsOf(list, [A, B]), [[A, ...list, B], []]);
+  both("that collection as a scene's", scene, { objects: list }, { objects: [A, ...list] }, { objects: [...list, B] }, idsOf(list, [A, B]), [[A, ...list, B], [A, ...list, B]]);
+  check("both merged by members", wholeRuns === before, wholeRuns - before);
+}
+{
+  // 10,000 objects: about a third of such collections had an object at one of their own blocks' addresses.
+  const list = objects(10000);
+  const [x, y] = objects(2, 20000);
+  const before = wholeRuns;
+  both("10,000 objects: one puts one in front, the other adds at the end", collection, { objects: list }, { objects: [x, ...list] }, { objects: [...list, y] }, idsOf(list, [x, y]), [[x, ...list, y], []]);
+  both("10,000 objects: one removes the middle one, the other adds", scene, { objects: list }, { objects: without(list, list[5000]) }, { objects: [...list, y] }, idsOf(list, [x, y]), [[...without(list, list[5000]), y], [...without(list, list[5000]), y]]);
+  check("10,000 objects: both merged by members", wholeRuns === before, wholeRuns - before);
 }
 
 // A change put twice, as a participant that comes back sends what was not confirmed: the second changes nothing.
