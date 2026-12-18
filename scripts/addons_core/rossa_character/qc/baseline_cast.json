@@ -1,0 +1,7 @@
+{"note": "The five people of the pack-v1 variety sheet. All five are the one GLB under test with other shape weights.",
+ "characters": [
+  {"name": "woman", "morphs": {}},
+  {"name": "man", "morphs": {"anny_gender_male": 1.0, "anny_muscle_high": 0.35, "face_id_01": 0.9, "face_id_04": 0.75}},
+  {"name": "child", "morphs": {"anny_age_child": 1.0, "face_id_02": 0.8, "face_id_08": 0.7}},
+  {"name": "elder", "morphs": {"anny_age_elderly": 1.0, "anny_weight_slim": 0.4, "face_id_03": 0.95, "face_id_06": 0.8}},
+  {"name": "athlete", "morphs": {"anny_weight_heavy": 0.75, "anny_muscle_high": 0.85, "anny_height_tall": 0.3, "face_id_05": 0.95, "face_id_07": 0.8}}]}

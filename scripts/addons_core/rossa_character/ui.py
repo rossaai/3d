@@ -5,8 +5,8 @@ import bpy
 
 
 def character_of(ob):
-    """The character `ob` belongs to: the object that carries `rossa_character`, itself or above it."""
-    while ob is not None and "rossa_character" not in ob:
+    """The character `ob` belongs to: the object that carries `rossa_character` or `rossa_dna`, itself or above it."""
+    while ob is not None and "rossa_character" not in ob and "rossa_dna" not in ob:
         ob = ob.parent
     return ob
 

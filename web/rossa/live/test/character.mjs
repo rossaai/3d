@@ -42,7 +42,9 @@ const add = (files) => ask("add", { files: Object.entries(files).map(([name, tex
 // ---- Which module runs a command ----
 check("the bundled rossa_character is Blender's own add-on", (await run("import rossa_character\nrossa_character.__file__")) === "/assets/5.3/scripts/addons_core/rossa_character/__init__.py");
 const stub = await command("character.test");
-check("a command without its engine says so", /ValueError: character\.test needs the character engine/.test(stub.refused), stub);
+check("the bundled engine rejects an unknown command by name", /ValueError: there is no "character\.test"/.test(stub.refused), stub);
+const dnaCheck = await run("import rossa_character\nlen(rossa_character.commands.COMMANDS) >= 17 and rossa_character.dna.make({'name': 'Test'})['schema'] == 'rossa.character.dna.v1'");
+check("the bundled engine loads all commands and validates CharacterDNA", dnaCheck === true, dnaCheck);
 await run("from rossa_character import engine\nengine.kept = engine.command\nengine.command = lambda op, params: {'by': 'rossa_character', 'op': op, 'params': params}\nNone");
 for (const [name, by] of [...FAMILIES.map((family) => [`${family}.test`, "rossa_character"]), ["solid.check", "rossa_solid"], ["edit.set", "rossa_look"]]) {
   const answer = await command(name, { n: 1 });

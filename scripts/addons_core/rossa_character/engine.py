@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The character engine's place. It has one entry, `command(op, params)`, which answers with what JSON can hold and
-raises ValueError with words for the person. An object it makes carries the custom property `rossa_character`."""
+"""Entry point for ROSSA's bundled Blender 5.3 character engine (`rossa_character`).
+
+Delegates `character.*`, `groom.*`, `wardrobe.*`, `performance.*`, and `qc.*` commands to `commands.command`.
+Heavy base-model packs (`human_model.npz`, base meshes, textures) are loaded lazily from the
+pinned `rossa-human-base` / `rossa-stylized-base` foundations so the editor WASM stays slim.
+"""
 
 
 def command(op, params):
-    raise ValueError(op + " needs the character engine, which this build of the 3D editor does not have yet")
+    from . import commands
+    return commands.command(op, params or {})

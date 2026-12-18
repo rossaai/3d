@@ -142,8 +142,9 @@ def character(top):
 
 
 def characters(scene):
-    """The objects that carry `rossa_character`, without the ones that are part of another."""
-    return [character(o) for o in scene.objects if 'rossa_character' in o and not any('rossa_character' in each for each in above(o))]
+    """The objects that carry `rossa_character` or `rossa_dna`, without the ones that are part of another."""
+    marked = lambda o: 'rossa_character' in o or 'rossa_dna' in o
+    return [character(o) for o in scene.objects if marked(o) and not any(marked(each) for each in above(o))]
 
 
 def inspect(request):

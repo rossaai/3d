@@ -23,10 +23,12 @@ def command(op, params):
 
 
 def register():
-    from . import ui
+    from . import ui, ui_panel
     ui.register()
+    ui_panel.register()
 
 
 def unregister():
-    from . import ui
+    from . import ui, ui_panel
+    ui_panel.unregister()
     ui.unregister()
