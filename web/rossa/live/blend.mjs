@@ -498,14 +498,15 @@ const renumber = (format, bytes, blocks, address, ids, keep = false) => {
     next = (next + 16) >>> 0;
     map.set(block.address, next);
   }
-  const known = (value) => map.has(value) || ids.has(value);
-  for (const block of blocks) {
-    visitPointers(format, view, block, keep ? (value) => map.has(value) || value !== 0 : known, (at) => {
-      const value = view.getUint32(at, true);
-      if (value === 0 || ((keep || ids.has(value)) && !map.has(value))) return;
-      view.setUint32(at, map.get(value) ?? 0, true);
-    });
-  }
+  const known = keep ? (value) => map.has(value) || value !== 0 : (value) => map.has(value) || ids.has(value);
+  const visit = (at) => {
+    const value = view.getUint32(at, true);
+    if (value === 0) return;
+    const to = map.get(value);
+    if (to !== undefined) view.setUint32(at, to, true);
+    else if (!keep && !ids.has(value)) view.setUint32(at, 0, true);
+  };
+  for (const block of blocks) visitPointers(format, view, block, known, visit);
   for (const block of blocks) if (block.at > 0) view.setUint32(block.at + 8, map.get(block.address), true);
 };
 
@@ -792,35 +793,80 @@ const valuesIn = (graph, i) => {
   return out;
 };
 
-/** One order of two edited lists: `later`'s, with what `first` added after its neighbour and without what it removed. */
+/**
+ * One order of two edited lists: `later`'s, with what `first` added after its neighbour and without what it removed.
+ * The order is linked both ways, so each addition goes in after its neighbour in a step, however long the list.
+ */
 const mergeOrder = (base, first, later) => {
   const inBase = new Set(base);
   const inFirst = new Set(first);
   const inLater = new Set(later);
   const stays = (key) => (inBase.has(key) ? inFirst.has(key) && inLater.has(key) : true);
   const common = base.filter((key) => inFirst.has(key) && inLater.has(key));
-  const order = (list) => list.filter((key) => inBase.has(key) && stays(key)).join("\n");
+  const keeps = (list) => {
+    let n = 0;
+    for (const key of list) if (inBase.has(key) && stays(key) && common[n++] !== key) return false;
+    return n === common.length;
+  };
   // Only the earlier one moved things around: its order is the one to add to.
-  const firstLeads = order(first) !== common.join("\n") && order(later) === common.join("\n");
+  const firstLeads = !keeps(first) && keeps(later);
   const [lead, other] = firstLeads ? [first, later] : [later, first];
-  const out = lead.filter(stays);
-  const there = new Set(out);
+  const start = {};
+  const next = new Map();
+  const prev = new Map();
+  let last = start;
+  for (const key of lead) {
+    if (!stays(key)) continue;
+    next.set(last, key);
+    prev.set(key, last);
+    last = key;
+  }
   other.forEach((key, i) => {
-    if (inBase.has(key) || there.has(key)) return;
-    let place = 0;
+    if (inBase.has(key) || prev.has(key)) return;
+    let after = start;
     for (let before = i - 1; before >= 0; before--) {
-      const at = out.indexOf(other[before]);
-      if (at < 0) continue;
-      place = at + 1;
+      if (!prev.has(other[before])) continue;
+      after = other[before];
       break;
     }
     // Two things added at the same place: the earlier change's stays first, since others already saw it there.
-    if (!firstLeads) while (place > 0 && place <= out.length && !inBase.has(out[place - 1]) && !inFirst.has(out[place - 1])) place--;
-    else while (place < out.length && !inBase.has(out[place]) && !inLater.has(out[place])) place++;
-    out.splice(place, 0, key);
-    there.add(key);
+    if (!firstLeads) while (after !== start && !inBase.has(after) && !inFirst.has(after)) after = prev.get(after);
+    else for (let then = next.get(after); then !== undefined && !inBase.has(then) && !inLater.has(then); then = next.get(after)) after = then;
+    const then = next.get(after);
+    next.set(after, key);
+    prev.set(key, after);
+    if (then !== undefined) {
+      next.set(key, then);
+      prev.set(then, key);
+    }
   });
+  const out = [];
+  for (let key = next.get(start); key !== undefined; key = next.get(key)) out.push(key);
   return out;
+};
+
+const [LATER, FIRST, BOTH] = [0, 1, 2];
+/** Who one value of a struct comes from: the later change's, the earlier's, or the later's though both changed it. */
+const valueOf = (leaf, B, p, F, q, L, r) => {
+  let byFirst = false;
+  let byLater = false;
+  let alike = true;
+  for (let i = 0; i < leaf.size; i++) {
+    const was = B.bytes[p + leaf.at + i];
+    const now = F.bytes[q + leaf.at + i];
+    const then = L.bytes[r + leaf.at + i];
+    if (was !== now) byFirst = true;
+    if (was !== then) byLater = true;
+    if (now !== then) alike = false;
+  }
+  if (!byFirst || alike) return LATER;
+  if (byLater && leaf.float) {
+    // Dragging in a view also writes the axes it did not move along, off by the rounding of its arithmetic.
+    const [was, now, then] = [B.view.getFloat32(p + leaf.at, true), F.view.getFloat32(q + leaf.at, true), L.view.getFloat32(r + leaf.at, true)];
+    if (Math.abs(then - was) <= 1e-5 * Math.max(1, Math.abs(was))) byLater = false;
+    else if (Math.abs(now - was) <= 1e-5 * Math.max(1, Math.abs(was))) return LATER;
+  }
+  return byLater ? BOTH : FIRST;
 };
 
 const COUNT = /^tot|num$/;
@@ -835,9 +881,14 @@ const SHAPES = new Set(["ME", "CU", "CV", "PT", "LT", "KE", "GP", "MB"]);
  * holds) and material slots merge item by item. `lost` counts what of the earlier change did not survive:
  * "values", or "shape" when both changed how many points a shape has and the later one is kept.
  */
-export const merge = (format, base, first, later, address, ids) => {
+export const merge = (format, base, first, later, address, ids, byMembers = true) => {
   if (same(base, first) || same(first, later)) return { bytes: later, lost: null };
   if (same(base, later)) return { bytes: first, lost: null };
+  return (byMembers && mergeMembers(format, base, first, later, address, ids)) || mergeWhole(format, base, first, later, address, ids);
+};
+
+/** `merge` block by block over the whole datablock, whatever changed in it. */
+const mergeWhole = (format, base, first, later, address, ids) => {
   const B = new Graph(format, base);
   const F = new Graph(format, first);
   const L = new Graph(format, later);
@@ -1088,26 +1139,9 @@ export const merge = (format, base, first, later, address, ids) => {
           viewOf(bodyOf(l)).setUint32(write, translate(now), true);
           return;
         }
-        let byFirst = false;
-        let byLater = false;
-        let alike = true;
-        for (let i = 0; i < leaf.size; i++) {
-          const was = B.bytes[p + leaf.at + i];
-          const now = F.bytes[q + leaf.at + i];
-          const then = L.bytes[r + leaf.at + i];
-          if (was !== now) byFirst = true;
-          if (was !== then) byLater = true;
-          if (now !== then) alike = false;
-        }
-        if (!byFirst || alike) return;
-        if (byLater && leaf.float) {
-          // Dragging in a view also writes the axes it did not move along, off by the rounding of its arithmetic.
-          const [was, now, then] = [B.view.getFloat32(p + leaf.at, true), F.view.getFloat32(q + leaf.at, true), L.view.getFloat32(r + leaf.at, true)];
-          if (Math.abs(then - was) <= 1e-5 * Math.max(1, Math.abs(was))) byLater = false;
-          else if (Math.abs(now - was) <= 1e-5 * Math.max(1, Math.abs(was))) return;
-        }
-        if (byLater) values++;
-        else bodyOf(l).set(F.bytes.subarray(q + leaf.at, q + leaf.at + leaf.size), write);
+        const taken = valueOf(leaf, B, p, F, q, L, r);
+        if (taken === BOTH) values++;
+        else if (taken === FIRST) bodyOf(l).set(F.bytes.subarray(q + leaf.at, q + leaf.at + leaf.size), write);
       });
     }
   }
@@ -1180,6 +1214,290 @@ export const merge = (format, base, first, later, address, ids) => {
     else view.setInt32(at, value, true);
   }
   return { bytes: assemble(format, out, address, ids), lost: shape ? "shape" : values > 0 ? "values" : null };
+};
+
+// ---- What a collection or a view layer holds -------------------------------------------------------------------
+
+// Items that only name other datablocks. A scene or a collection of thousands of objects holds one per object, and
+// people add and remove them at once all the time.
+const MEMBERS = /^(CollectionObject|CollectionChild|Base)$/;
+const isMember = (format, struct) => {
+  const cache = (format.memberCache ??= new Map());
+  let known = cache.get(struct);
+  if (known === undefined) {
+    const { names, index } = format.keyLeaves(struct);
+    known = MEMBERS.test(format.structs[struct].type) && isListed(format.leaves(struct)) && names.length === 0 && index === undefined;
+    cache.set(struct, known);
+  }
+  return known;
+};
+
+/**
+ * A datablock as what it holds and the rest: each list of members by the place of its head (`<n>:<offset>`, the
+ * n-th block that is not a member), each member keyed as `Graph.keys` would key it, and the rest as canonical bytes
+ * without those lists. Null when the members are not only in their lists, or the rest points at one.
+ */
+const splitMembers = (format, bytes, address, ids) => {
+  const view = viewOf(bytes);
+  let total = 0;
+  for (let at = 0; at < bytes.length; at += view.getUint32(at + 4, true) + HEAD) total++;
+  const places = new Int32Array(total);
+  const lengths = new Int32Array(total);
+  const addresses = new Uint32Array(total);
+  const structs = new Int32Array(total);
+  for (let i = 0, at = 0; i < total; i++) {
+    places[i] = at;
+    lengths[i] = view.getUint32(at + 4, true) + HEAD;
+    addresses[i] = view.getUint32(at + 8, true);
+    structs[i] = view.getUint32(at + 12, true);
+    at += lengths[i];
+  }
+  // A canonical datablock numbers its blocks 16 apart from its own address; anything else is looked up.
+  let index = null;
+  const blockAt = (value) => {
+    if (value === 0) return -1;
+    const k = ((value - addresses[0]) >>> 0) / 16;
+    if (k > 0 && k < total && addresses[k] === value) return k;
+    if (index === null) {
+      index = new Map();
+      for (let i = total - 1; i >= 0; i--) index.set(addresses[i], i);
+    }
+    return index.get(value) ?? -1;
+  };
+  const member = new Uint8Array(total);
+  let members = 0;
+  for (let i = 1; i < total; i++) {
+    const struct = structs[i];
+    if (struct > 0 && lengths[i] === HEAD + format.structs[struct].size && isMember(format, struct)) {
+      member[i] = 1;
+      members++;
+    }
+  }
+  const isIn = (value) => {
+    const i = blockAt(value);
+    return i >= 0 && member[i] === 1;
+  };
+  const rest = [];
+  const lists = new Map();
+  const listed = new Uint8Array(total);
+  let reached = 0;
+  for (let i = 0; i < total; i++) {
+    if (member[i]) continue;
+    const body = places[i] + HEAD;
+    const n = rest.length;
+    rest.push(i);
+    if (members === 0) continue;
+    if (structs[i] === 0) {
+      for (let p = body; p + 4 <= places[i] + lengths[i]; p += 4) if (isIn(view.getUint32(p, true))) return null;
+      continue;
+    }
+    const { size } = format.structs[structs[i]];
+    const leaves = format.leaves(structs[i]);
+    for (let e = 0; (e + 1) * size <= lengths[i] - HEAD; e++) {
+      for (const leaf of leaves) {
+        if (!leaf.pointer && !leaf.list) continue;
+        const at = body + e * size + leaf.at;
+        if (leaf.pointer || !isIn(view.getUint32(at, true))) {
+          if (isIn(view.getUint32(at, true)) || (leaf.list && isIn(view.getUint32(at + 4, true)))) return null;
+          continue;
+        }
+        const items = [];
+        const struct = structs[blockAt(view.getUint32(at, true))];
+        for (let value = view.getUint32(at, true); value !== 0; ) {
+          const j = blockAt(value);
+          if (j < 0 || member[j] !== 1 || listed[j] === 1 || structs[j] !== struct) return null;
+          listed[j] = 1;
+          items.push(j);
+          value = view.getUint32(places[j] + HEAD, true);
+        }
+        reached += items.length;
+        lists.set(`${n}:${e * size + leaf.at}`, { owner: i, at: e * size + leaf.at, items, keys: null });
+      }
+    }
+  }
+  if (reached !== members) return null;
+  for (const list of lists.values()) {
+    const offsets = format.keyLeaves(structs[list.items[0]]).pointers.map((leaf) => HEAD + leaf.at);
+    const seen = new Map();
+    const keys = new Array(list.items.length);
+    for (let k = 0; k < keys.length; k++) {
+      const at = places[list.items[k]];
+      let one = 0;
+      let parts = null;
+      for (const offset of offsets) {
+        const value = view.getUint32(at + offset, true);
+        if (value === 0) continue;
+        if (blockAt(value) >= 0) return null;
+        if (one === 0 && parts === null) one = value;
+        else (parts ??= [one]).push(value);
+      }
+      const key = parts === null ? one : parts.join("|");
+      const times = seen.get(key) ?? 0;
+      seen.set(key, times + 1);
+      // A key that names one thing once is that thing's address, as Graph.keyOf's "struct:address#0".
+      keys[k] = times === 0 && parts === null && one !== 0 ? key : `${one === 0 ? "" : key}#${times}`;
+    }
+    list.keys = keys;
+  }
+  const without = concat(rest.map((i) => bytes.subarray(places[i], places[i] + lengths[i])));
+  const starts = [];
+  for (let k = 0, at = 0; k < rest.length; at += lengths[rest[k]], k++) starts.push(at);
+  const cut = viewOf(without);
+  for (const { owner, at } of lists.values()) {
+    const head = starts[rest.indexOf(owner)] + HEAD + at;
+    cut.setUint32(head, 0, true);
+    cut.setUint32(head + 4, 0, true);
+  }
+  renumber(format, without, blocksOf(without), address, ids);
+  return { bytes, view, places, lengths, addresses, structs, total, rest, lists, without, blockAt };
+};
+
+const EMPTY = { items: [], keys: [] };
+
+/**
+ * `merge` of a scene or a collection where the earlier change only changed what it holds: the later change's
+ * datablock with the earlier's members added and removed. Each list is merged by its members' keys, without matching
+ * the datablock block by block, so the cost goes with what was added and removed, not with how much it holds. The
+ * result is what `mergeWhole` gives. Null where that is not the case.
+ */
+const mergeMembers = (format, base, first, later, address, ids) => {
+  const code = codeOf(viewOf(base).getUint32(0, true));
+  if (code !== "GR" && code !== "SC") return null;
+  const B = splitMembers(format, base, address, ids);
+  const F = B && splitMembers(format, first, address, ids);
+  if (!F || !same(B.without, F.without)) return null;
+  const L = splitMembers(format, later, address, ids);
+  if (!L) return null;
+  // Where each list of the base is in each change, found as `mergeWhole` finds it: from the datablock down.
+  const graph = new Graph(format, B.without);
+  const toF = matchBlocks(graph, new Graph(format, F.without));
+  const toL = same(B.without, L.without) ? toF : matchBlocks(graph, new Graph(format, L.without));
+  const heads = [...new Set([...B.lists.keys(), ...[...F.lists.keys()].map((key) => key.replace(/^\d+/, (n) => toF.back[n]))])]
+    .map((key) => key.split(":").map(Number))
+    .filter(([n]) => n >= 0 && toF.there[n] >= 0 && toL.there[n] >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  let values = 0;
+  const dropped = new Uint8Array(L.total);
+  const patches = []; // [block of the later change, offset in its body, bytes]
+  const fresh = []; // Blocks of the earlier change the result takes, in order
+  const relink = []; // [block of the later change, offset of the list, the merged run between what stayed]
+  const body = (X, j) => X.places[j] + HEAD;
+  for (const [n, at] of heads) {
+    const m = toL.there[n];
+    const listB = B.lists.get(`${n}:${at}`) ?? EMPTY;
+    const listF = F.lists.get(`${toF.there[n]}:${at}`) ?? EMPTY;
+    const listL = L.lists.get(`${m}:${at}`) ?? EMPTY;
+    if (listF.items.length === 0 && listL.items.length === 0) continue;
+    const [kb, kf, kl] = [listB.keys, listF.keys, listL.keys];
+    // What all three hold alike at the start and at the end is the base's as it was: only what lies between merges.
+    let start = 0;
+    while (start < kb.length && start < kf.length && start < kl.length && kb[start] === kf[start] && kb[start] === kl[start]) start++;
+    let end = 0;
+    const most = Math.min(kb.length, kf.length, kl.length) - start;
+    while (end < most && kb[kb.length - 1 - end] === kf[kf.length - 1 - end] && kb[kb.length - 1 - end] === kl[kl.length - 1 - end]) end++;
+    const middle = (list) => [start, list.keys.length - end];
+    const [[b0, b1], [f0, f1], [l0, l1]] = [middle(listB), middle(listF), middle(listL)];
+    const ofF = new Map();
+    for (let k = f0; k < f1; k++) ofF.set(kf[k], listF.items[k]);
+    const ofL = new Map();
+    for (let k = l0; k < l1; k++) ofL.set(kl[k], listL.items[k]);
+
+    // A member all three hold, whose values the earlier change changed: value by value, as `mergeWhole` does.
+    const struct = listB.items.length > 0 ? B.structs[listB.items[0]] : 0;
+    const size = struct > 0 ? format.structs[struct].size : 0;
+    const both = (b, f, l) => {
+      const [p, q] = [body(B, b), body(F, f)];
+      let i = 8;
+      while (i < size && B.bytes[p + i] === F.bytes[q + i]) i++;
+      if (i === size) return;
+      const r = body(L, l);
+      for (const leaf of format.leaves(struct).slice(2)) {
+        if (leaf.pointer) {
+          const [was, now, then] = [B.view.getUint32(p + leaf.at, true), F.view.getUint32(q + leaf.at, true), L.view.getUint32(r + leaf.at, true)];
+          if (was === now) continue;
+          const moved = ids.has(now) ? now : 0;
+          if (was !== then) {
+            if (moved !== then) values++;
+            continue;
+          }
+          const bytes = new Uint8Array(4);
+          viewOf(bytes).setUint32(0, moved, true);
+          patches.push([l, leaf.at, bytes]);
+          continue;
+        }
+        const taken = valueOf(leaf, B, p, F, q, L, r);
+        if (taken === BOTH) values++;
+        else if (taken === FIRST) patches.push([l, leaf.at, F.bytes.subarray(q + leaf.at, q + leaf.at + leaf.size)]);
+      }
+    };
+    for (let k = 0; k < start; k++) both(listB.items[k], listF.items[k], listL.items[k]);
+    for (let k = 1; k <= end; k++) both(listB.items.at(-k), listF.items.at(-k), listL.items.at(-k));
+    for (let k = b0; k < b1; k++) {
+      const [f, l] = [ofF.get(kb[k]), ofL.get(kb[k])];
+      if (f !== undefined && l !== undefined) both(listB.items[k], f, l);
+    }
+    let untouched = f1 - f0 === b1 - b0;
+    for (let k = f0; k < f1 && untouched; k++) untouched = kf[k] === kb[k];
+    if (untouched) continue;
+
+    // Members of the later change stand as themselves, the earlier change's new ones as ~block.
+    const chain = mergeOrder(kb.slice(b0, b1), kf.slice(f0, f1), kl.slice(l0, l1)).map((key) => {
+      const l = ofL.get(key);
+      if (l !== undefined) return l;
+      fresh.push(ofF.get(key));
+      return ~ofF.get(key);
+    });
+    const kept = new Set(chain);
+    for (let k = l0; k < l1; k++) if (!kept.has(listL.items[k])) dropped[listL.items[k]] = 1;
+    relink.push([L.rest[m], at, [start > 0 ? listL.items[start - 1] : undefined, ...chain, end > 0 ? listL.items.at(-end) : undefined]]);
+  }
+
+  // The later change's blocks without the members it lost, then the earlier change's new ones, as `mergeWhole` puts them.
+  const parts = [];
+  const placeOfL = new Int32Array(L.total).fill(-1);
+  const placeOfF = new Map();
+  let length = 0;
+  let run = -1; // Where the blocks kept since the last one dropped start: they go as one part
+  for (let i = 0; i <= L.total; i++) {
+    if (i < L.total && !dropped[i]) {
+      if (run < 0) run = L.places[i];
+      placeOfL[i] = length;
+      length += L.lengths[i];
+    } else if (run >= 0) {
+      parts.push(L.bytes.subarray(run, i < L.total ? L.places[i] : L.bytes.length));
+      run = -1;
+    }
+  }
+  for (const f of fresh) {
+    placeOfF.set(f, length);
+    parts.push(F.bytes.subarray(F.places[f], F.places[f] + F.lengths[f]));
+    length += F.lengths[f];
+  }
+  const bytes = concat(parts);
+  const view = viewOf(bytes);
+  let spare = address;
+  for (const at of placeOfF.values()) {
+    do spare = (spare + 16) >>> 0;
+    while (ids.has(spare) || L.blockAt(spare) >= 0 || spare === 0);
+    view.setUint32(at + 8, spare, true);
+  }
+  for (const [l, at, value] of patches) bytes.set(value, placeOfL[l] + HEAD + at);
+  const placeOf = (item) => (item >= 0 ? placeOfL[item] : placeOfF.get(~item));
+  const addressOfItem = (item) => (item === undefined ? 0 : view.getUint32(placeOf(item) + 8, true));
+  // Only around what changed: the rest of each list stays linked as the later change had it.
+  for (const [owner, at, run] of relink) {
+    const head = placeOfL[owner] + HEAD + at;
+    for (let i = 0; i + 1 < run.length; i++) {
+      const [one, then] = [run[i], run[i + 1]];
+      if (one === undefined) view.setUint32(head, addressOfItem(then), true);
+      else view.setUint32(placeOf(one) + HEAD, addressOfItem(then), true);
+      if (then === undefined) view.setUint32(head + 4, addressOfItem(one), true);
+      else view.setUint32(placeOf(then) + HEAD + 4, addressOfItem(one), true);
+    }
+  }
+  renumber(format, bytes, blocksOf(bytes), address, ids);
+  return { bytes, lost: values > 0 ? "values" : null };
 };
 
 /** Writes a merged datablock: the blocks its first one still leads to, numbered as a participant would. */

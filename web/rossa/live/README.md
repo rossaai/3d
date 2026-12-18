@@ -15,9 +15,11 @@ datablocks as bytes, held by the host outside Blender:
   addresses that move from save to save are cleared).
 - The host orders whole changes (`orderChange`): a datablock both changed is merged by member, its lists
   (modifiers, constraints, nodes, links, vertex groups, custom properties, what a collection or view layer holds)
-  item by item, its material slots by slot. Two things made under one name get two names. A deleted datablock
-  wins over an edit of it. When two people change how many points one mesh has, the later shape is kept whole and
-  its maker is told.
+  item by item, its material slots by slot. When the earlier change to a scene or collection only added or removed
+  what it holds, its lists are merged by what each member points at, and the rest is the later change's
+  (`mergeMembers`). That gives the same bytes in a ninth of the time for 10,000 objects. Two things made under one
+  name get two names. A deleted datablock wins over an edit of it. When two people change how many points one mesh
+  has, the later shape is kept whole and its maker is told.
 - Others take a change in by reading those datablocks from a small library file (`writeLibrary`); whatever they
   point at that did not change is a stand-in pointed back at the real one. A scene or collection that only holds
   other things links and unlinks them, which keeps the person's mode, selection and windows.
@@ -62,6 +64,7 @@ node test/pair.mjs   R/core file.blend 30 1   # a core and a person's Blender ed
 node test/cases.mjs  R/core file.blend        # what must come out of each pair of simultaneous edits
 node test/bytes.mjs  R/core file.blend        # the test client's edits, read back by Blender
 node test/view.mjs   R/core file.blend 10     # what a viewer gets, and how soon, for an agent's and a person's edits
+node test/members.mjs R/core                  # what a scene or collection holds after two people change it at once, and how long
 ```
 
 ## Limits
