@@ -99,7 +99,7 @@ blender-assets: blender
 # scripts/dep_common.sh; all use the same ABI flags (pthreads/exceptions) so
 # they link together. `make deps` runs them in dependency-ordered waves.
 # Full set: zlib fmt imath zstd jpeg png libdeflate robinmap openjph openexr
-#           tbb yamlcpp expat pystring minizip ocio oiio
+#           tbb yamlcpp expat pystring minizip ocio oiio opensubdiv
 # ---------------------------------------------------------------------------
 deps: toolchain
 	bash scripts/build_all_deps.sh

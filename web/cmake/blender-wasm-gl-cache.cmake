@@ -7,6 +7,11 @@
 # browser main thread and marshals GL from workers), which is what Cycles'
 # viewport display and threaded render jobs need.
 
+# Subdivision Surface, Multires and adaptive subdivision (scripts/build_opensubdiv.sh).
+# Set before the include, whose OFF only fills an empty cache: -DWITH_OPENSUBDIV=OFF
+# given to cmake still leaves it out.
+set(WITH_OPENSUBDIV           ON  CACHE BOOL "")
+
 include(${CMAKE_CURRENT_LIST_DIR}/blender-wasm-cache.cmake)
 
 set(WITH_WEBGPU_BACKEND      OFF CACHE BOOL "" FORCE)

@@ -12,6 +12,7 @@ import bpy
 
 sys.path.insert(0, '/rossa')
 import live
+import rossa_addons
 
 NAME = {'file': 'document.web.blend'}
 scope = {'__name__': '__main__', 'bpy': bpy}
@@ -60,7 +61,8 @@ def settle_in():
 
 
 def opened(request):
-    bpy.ops.wm.open_mainfile(filepath=request['path'], load_ui=False)
+    # Python in the file (its text blocks, its drivers) does not run because the file was opened.
+    bpy.ops.wm.open_mainfile(filepath=request['path'], load_ui=False, use_scripts=False)
     os.remove(request['path'])
     NAME['file'] = request['name']
     settle_in()
@@ -119,12 +121,42 @@ def holds_nothing(path):
     return os.path.getsize(path) == 84 or (head.startswith(b'solid') and b'facet' not in head)
 
 
+def moved_by(item):
+    data = getattr(item, 'animation_data', None)
+    return data.action.name if data and data.action else None
+
+
+def above(o):
+    while o := o.parent:
+        yield o
+
+
+def character(top):
+    """What an agent needs to know of a character before it poses or animates it."""
+    parts = [top, *top.children_recursive]
+    rigs = list(dict.fromkeys(rig for o in parts for rig in (o if o.type == 'ARMATURE' else o.find_armature(),) if rig))
+    faces = [(o.name, o.data.shape_keys) for o in parts if getattr(o.data, 'shape_keys', None)]
+    actions = [moved_by(item) for item in [*rigs, *(keys for _, keys in faces)]]
+    return {'name': top.name, 'rigs': [{'name': rig.name, 'bones': len(rig.data.bones)} for rig in rigs],
+            'shapeKeys': {name: len(keys.key_blocks) for name, keys in faces}, 'actions': list(dict.fromkeys(filter(None, actions)))}
+
+
+def characters(scene):
+    """The objects that carry `rossa_character` or `rossa_dna`, without the ones that are part of another."""
+    marked = lambda o: 'rossa_character' in o or 'rossa_dna' in o
+    return [character(o) for o in scene.objects if marked(o) and not any(marked(each) for each in above(o))]
+
+
 def inspect(request):
     scene = bpy.context.scene
-    return {'answer': {'file': NAME['file'], 'scene': scene.name, 'frame': scene.frame_current, 'objects': [
+    answer = {'file': NAME['file'], 'scene': scene.name, 'frame': scene.frame_current, 'objects': [
         {'name': o.name, 'type': o.type, 'location': [round(v, 4) for v in o.location],
          'materials': [s.material.name for s in o.material_slots if s.material], 'modifiers': [m.type for m in o.modifiers]}
-        for o in list(scene.objects)[:200]]}}
+        for o in list(scene.objects)[:200]]}
+    found = characters(scene)
+    if found:
+        answer['characters'] = found
+    return {'answer': answer}
 
 
 def pack_all():
@@ -249,6 +281,11 @@ def screenshot():
     return {'png': '/tmp/rossa/screenshot.png'}
 
 
+#: The module that runs a command, by the word before its dot; rossa_look runs the others.
+MODULES = {'solid': 'rossa_solid', 'addon': 'rossa_addons',
+           **dict.fromkeys(('character', 'groom', 'wardrobe', 'performance', 'qc'), 'rossa_character')}
+
+
 def command(request):
     op, params = request['command'], request.get('params') or {}
     if op == 'render':
@@ -256,8 +293,9 @@ def command(request):
     elif op == 'ui.screenshot':
         result = screenshot()
     else:
-        module = __import__('rossa_solid' if op.startswith('solid.') else 'rossa_look')
+        module = __import__(MODULES.get(op.partition('.')[0], 'rossa_look'))
         result = module.command(op, params)
+        settle()
     seen['files'] = files()
     return {'answer': result, 'out': live.write()}
 

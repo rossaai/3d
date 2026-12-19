@@ -95,7 +95,7 @@ export class Engine {
     };
     const assets = readAssets(at("../assets.tar"));
     const options = {
-      arguments: ["-b", "-t", String(THREADS), "--factory-startup", "--python-exit-code", "3", "--python", "/rossa/core.py"],
+      arguments: ["-b", "-t", String(THREADS), "--factory-startup", "--disable-autoexec", "--python-exit-code", "3", "--python", "/rossa/core.py"],
       print: line,
       printErr: line,
       geckoProviders: { 0: assets },
@@ -123,8 +123,7 @@ export class Engine {
         };
         options.FS.mkdirTree("/rossa");
         options.FS.mkdirTree("/tmp/rossa/live/in");
-        options.FS.writeFile("/rossa/live.py", readFileSync(at("live.py")));
-        options.FS.writeFile("/rossa/core.py", readFileSync(at("core.py")));
+        for (const name of ["live", "rossa_addons", "core"]) options.FS.writeFile(`/rossa/${name}.py`, readFileSync(at(`${name}.py`)));
         for (const [name, source] of Object.entries(python)) options.FS.writeFile(`/rossa/${name}.py`, source);
       },
       onAbort: (what) => this.fail(`Blender stopped: ${what}`),
