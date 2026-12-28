@@ -68,8 +68,7 @@ NATIVE_PY="$ROOT/deps/build/python-native/python"
 # "essentials" library, resolved at runtime from <datafiles>/assets (see
 # essentials_directory_path()). Without them BKE_paint_brush() stays null and
 # sculpt/paint strokes have NO effect (the Brush Asset panel is empty). The
-# blends live in blender/assets/ (git-lfs); we only need brushes/ for
-# sculpt+paint (skip the larger nodes/ asset libraries).
+# blends live in blender/assets/ (git-lfs); the node tools follow below.
 #
 # On by default. (Bundling these 64-bit-authored blends once tripped a wasm32
 # blend-read bug when the asset library was indexed — blo_bhead_id_asset_data_address
@@ -117,6 +116,22 @@ if [ "${BLENDER_WEB_BUNDLE_BRUSHES:-1}" != "0" ]; then
 else
   echo ">> brush assets NOT bundled (BLENDER_WEB_BUNDLE_BRUSHES=0) — sculpt/paint brushes disabled"
 fi
+
+# --- essentials node tools -> 5.3/datafiles/assets/nodes ---------------------
+# The node groups Blender's menus and operators load by path: Quick Fur, Empty
+# Hair, Hair and Cloth Dynamics, Scatter on Surface, Array, Bloom. Without them
+# those say "No asset found". `make blender-assets` pulls them.
+NODES_DST="$STAGE/5.3/datafiles/assets/nodes"
+mkdir -p "$NODES_DST"
+cp -f "$BLENDER_SRC/assets/blender_assets.cats.txt" "$BLENDER_SRC/assets/LICENSE" "$STAGE/5.3/datafiles/assets/"
+for blend in "$BLENDER_SRC"/assets/nodes/*.blend; do
+  if [ "$(head -c 7 "$blend")" = version ]; then
+    echo "!! $blend is still a git-lfs pointer: run make blender-assets" >&2
+    exit 1
+  fi
+  cp -f "$blend" "$NODES_DST/"
+done
+echo ">> staged essentials node tools ($(ls "$NODES_DST"/*.blend | wc -l) blends)"
 
 # --- assets.tar.zst ----------------------------------------------------------
 echo ">> assets.tar.zst (zstd --ultra -21 -T0)"

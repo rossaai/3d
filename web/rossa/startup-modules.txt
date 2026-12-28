@@ -177,6 +177,7 @@
 5.3/scripts/startup/bl_ui/utils.py
 5.3/scripts/startup/keyingsets_builtins.py
 5.3/scripts/startup/nodeitems_builtins.py
+5.3/scripts/startup/rossa_quick_physics.py
 lib/python3.13/__future__.py
 lib/python3.13/_collections_abc.py
 lib/python3.13/_colorize.py

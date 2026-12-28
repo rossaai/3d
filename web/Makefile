@@ -78,7 +78,8 @@ blender:
 	@echo ">> blender at $$(git -C $(BLENDER_SRC) rev-parse --short HEAD) ($(BLENDER_SRC))"
 
 # Git-LFS datafiles (startup.blend, fonts, icons, colormanagement, studiolights)
-# needed by the FULL Blender build. The GitHub fork's LFS storage does NOT host
+# needed by the FULL Blender build, and the node tools (assets/nodes: hair, cloth,
+# scatter, bloom) the release ships. The GitHub fork's LFS storage does NOT host
 # them (all objects 404), so pull from upstream projects.blender.org — which
 # DOES serve them anonymously, but ONLY if we tell git-lfs the endpoint needs no
 # auth via `lfs.<url>.access none`. Without that, git-lfs demands credentials
@@ -91,7 +92,7 @@ blender-assets: blender
 	cd $(BLENDER_SRC) && git lfs install --local 2>/dev/null || true
 	cd $(BLENDER_SRC) && git config lfs.url "$(BLENDER_LFS_URL)"
 	cd $(BLENDER_SRC) && git config "lfs.$(BLENDER_LFS_URL).access" none
-	cd $(BLENDER_SRC) && GIT_TERMINAL_PROMPT=0 git lfs pull --include="release/datafiles/**"
+	cd $(BLENDER_SRC) && GIT_TERMINAL_PROMPT=0 git lfs pull --include="release/datafiles/**,assets/nodes/**"
 	@echo ">> release/datafiles LFS pulled ($$(du -sh $(BLENDER_SRC)/release/datafiles | cut -f1))"
 
 # ---------------------------------------------------------------------------
