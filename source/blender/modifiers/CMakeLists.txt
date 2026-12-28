@@ -148,6 +148,7 @@ set(LIB
   PRIVATE bf::windowmanager
   PRIVATE bf::dependencies::zlib
   PRIVATE bf::dependencies::optional::gmp
+  PRIVATE bf::dependencies::optional::manifold
   PRIVATE bf::dependencies::optional::bullet
   PRIVATE bf::dependencies::optional::opensubdiv
 )
