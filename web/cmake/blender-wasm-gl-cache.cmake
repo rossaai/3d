@@ -12,6 +12,9 @@
 # given to cmake still leaves it out.
 set(WITH_OPENSUBDIV           ON  CACHE BOOL "")
 
+# The Manifold solver of the Boolean modifier, node and edit-mode tool (scripts/build_manifold.sh).
+set(WITH_MANIFOLD             ON  CACHE BOOL "")
+
 include(${CMAKE_CURRENT_LIST_DIR}/blender-wasm-cache.cmake)
 
 set(WITH_WEBGPU_BACKEND      OFF CACHE BOOL "" FORCE)

@@ -360,7 +360,7 @@ static void BMD_mesh_intersection(BMesh *bm,
                     bmd->double_threshold);
 }
 
-#ifdef WITH_GMP
+#if defined(WITH_GMP) || defined(WITH_MANIFOLD)
 
 /* Get a mapping from material slot numbers in the src_ob to slot numbers in the dst_ob.
  * If a material doesn't exist in the dst_ob, the mapping just goes to the same slot
@@ -540,6 +540,11 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
 
 #ifdef WITH_GMP
   if (bmd->solver != eBooleanModifierSolver_Float) {
+    return non_float_boolean_mesh(bmd, ctx, mesh);
+  }
+#elif defined(WITH_MANIFOLD)
+  /* Manifold does not need GMP. The exact solver does, and runs as float without it. */
+  if (bmd->solver == eBooleanModifierSolver_Manifold) {
     return non_float_boolean_mesh(bmd, ctx, mesh);
   }
 #endif

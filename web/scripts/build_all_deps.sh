@@ -41,7 +41,7 @@ wave() {  # wave <name> <script...>
 # Wave 1: no inter-deps.
 wave foundational zlib fmt imath zstd jpeg libdeflate robinmap yamlcpp expat pystring tbb eigen pugixml brotli opensubdiv
 # Wave 2: depend on wave 1.
-wave mid png minizip openjph tiff
+wave mid png minizip openjph tiff manifold
 # Wave 3: FreeType (zlib + png + brotli). Blender's find_package(Freetype) is
 # REQUIRED, so this must be in the sysroot before configure.
 wave text freetype
